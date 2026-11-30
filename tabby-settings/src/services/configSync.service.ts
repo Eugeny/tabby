@@ -153,9 +153,15 @@ export class ConfigSyncService {
     }
 
     private async writeConfigDataFromSync (data: any) {
-        await this.platform.saveConfig(yaml.dump(data))
-        await this.config.load()
-        await this.config.save()
+        const previous = await this.platform.loadConfig()
+        try {
+            await this.platform.saveConfig(yaml.dump(data))
+            await this.config.load()
+            await this.config.save()
+        } catch (error) {
+            await this.platform.saveConfig(previous)
+            throw error
+        }
     }
 
     private async request (method: 'GET'|'POST'|'PATCH'|'DELETE', url: string, { data }: { data?: any } = {}) {

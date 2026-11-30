@@ -57,6 +57,9 @@ function migrateVaultContent (content: any): Vault {
 }
 
 function deriveVaultKey (passphrase: string, salt: Buffer): Promise<Buffer> {
+    if (typeof passphrase !== 'string' || !passphrase) {
+        throw new Error('Vault unlock cancelled')
+    }
     return promisify(crypto.pbkdf2)(
         Buffer.from(passphrase),
         salt,
@@ -83,7 +86,17 @@ async function encryptVault (content: Vault, passphrase: string): Promise<Stored
     }
 }
 
+function isStoredVaultComplete (vault: StoredVault|null|undefined): vault is StoredVault {
+    return !!vault
+        && typeof vault.keySalt === 'string'
+        && typeof vault.iv === 'string'
+        && typeof vault.contents === 'string'
+}
+
 async function decryptVault (vault: StoredVault, passphrase: string): Promise<Vault> {
+    if (!isStoredVaultComplete(vault)) {
+        throw new Error('Incomplete vault data')
+    }
     if (vault.version !== 1) {
         throw new Error(`Unsupported vault format version ${vault.version}`)
     }
@@ -145,6 +158,9 @@ export class VaultService {
         if (!passphrase) {
             passphrase = await this.getPassphrase()
         }
+        if (!passphrase) {
+            throw new Error('Vault unlock cancelled')
+        }
         try {
             return await wrapPromise(this.zone, decryptVault(storage, passphrase))
         } catch (e) {
@@ -167,6 +183,9 @@ export class VaultService {
         if (!passphrase) {
             passphrase = await this.getPassphrase()
         }
+        if (!passphrase) {
+            throw new Error('Vault unlock cancelled')
+        }
         if (_rememberedPassphrase) {
             _rememberedPassphrase = passphrase
         }
@@ -183,7 +202,7 @@ export class VaultService {
         if (!_rememberedPassphrase) {
             const modal = this.ngbModal.open(UnlockVaultModalComponent)
             const result = await modal.result.catch(() => null)
-            if (!result) {
+            if (!result?.passphrase) {
                 throw new Error('Vault unlock cancelled')
             }
             const { passphrase, rememberFor } = result
