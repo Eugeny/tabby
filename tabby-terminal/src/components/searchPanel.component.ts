@@ -22,6 +22,7 @@ export class SearchPanelComponent implements OnDestroy {
     private queryChanged = new Subject<string>()
     private holdTimer: ReturnType<typeof setTimeout> | null = null
     private repeatTimer: ReturnType<typeof setInterval> | null = null
+    private searchOnRelease = false
 
     private readonly HOLD_DELAY = 400
     private readonly REPEAT_INTERVAL = 100
@@ -55,11 +56,13 @@ export class SearchPanelComponent implements OnDestroy {
         if (event.key !== 'Enter' || event.repeat) { return }
         if (this.holdTimer ?? this.repeatTimer) { return }
 
+        this.searchOnRelease = true
         this.holdTimer = setTimeout(() => {
             this.holdTimer = null
             this.ngZone.runOutsideAngular(() => {
                 this.repeatTimer = setInterval(() => {
                     this.ngZone.run(() => {
+                        this.searchOnRelease = false
                         this.findPrevious()
                         if (!this.state.resultCount) {
                             // nothing to cycle through - one notice is enough
@@ -75,9 +78,12 @@ export class SearchPanelComponent implements OnDestroy {
         if (this.holdTimer) {
             clearTimeout(this.holdTimer)
             this.holdTimer = null
-            if (fireOnTap) { this.findPrevious() }
         }
         if (this.repeatTimer) { clearInterval(this.repeatTimer); this.repeatTimer = null }
+        // released before the first repeat, so the press has not searched yet
+        const search = fireOnTap && this.searchOnRelease
+        this.searchOnRelease = false
+        if (search) { this.findPrevious() }
     }
 
     onKeyUp (event: KeyboardEvent): void {
