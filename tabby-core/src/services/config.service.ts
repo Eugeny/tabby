@@ -524,6 +524,7 @@ export class ConfigService {
                     })
                     if (result.response === 1) {
                         this.platform.quit()
+                        throw e
                     }
                     return {}
                 }

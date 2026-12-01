@@ -1,43 +1,41 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import ts from 'typescript'
 
-const vaultSource = readFileSync(new URL('../src/services/vault.service.ts', import.meta.url), 'utf8')
+// ponytail: copied from commandSelector.test.mjs. Move to a shared helper when a third test needs it
+function loadMethod (file, className, name, bindings = {}) {
+    const source = readFileSync(new URL(file, import.meta.url), 'utf8')
+    const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
+    const cls = ast.statements.find(n => ts.isClassDeclaration(n) && n.name?.text === className)
+    const method = cls.members.find(n => n.name?.getText(ast) === name)
+    const code = ts.transpileModule(`class Probe { ${method.getText(ast)} }; return Probe`, {
+        compilerOptions: { target: ts.ScriptTarget.ES2020 },
+    }).outputText
+    return new Function(...Object.keys(bindings), code)(...Object.values(bindings))
+}
 
-const start = vaultSource.indexOf('const PBKDF_ITERATIONS')
-const end = vaultSource.indexOf('export const VAULT_SECRET_TYPE_FILE')
-assert.ok(start >= 0 && end > start, 'could not locate vault crypto helpers in source')
+function getPassphrase (modalResult) {
+    const Probe = loadMethod('../src/services/vault.service.ts', 'VaultService', 'getPassphrase', {
+        _rememberedPassphrase: null,
+        UnlockVaultModalComponent: class {},
+        setTimeout: () => {},
+    })
+    const service = Object.assign(new Probe(), { ngbModal: { open: () => ({ result: modalResult }) } })
+    return service.getPassphrase()
+}
 
-const helpersPath = join(mkdtempSync(join(tmpdir(), 'tabby-11963-')), 'vault-crypto.ts')
-const preamble = [
-    'import * as crypto from "crypto"',
-    'import { promisify } from "util"',
-    'export interface StoredVault { version: number; contents: string; keySalt: string; iv: string }',
-    'export interface Vault { config: any; secrets: any[] }',
-    '',
-].join('\n')
-writeFileSync(helpersPath, preamble + vaultSource.slice(start, end) + '\nexport { deriveVaultKey, encryptVault, decryptVault }\n')
-
-const cryptoHelpers = await import(pathToFileURL(helpersPath).href)
-
-test('empty or missing passphrase is rejected before touching crypto', async () => {
-    const salt = Buffer.alloc(8)
-    for (const value of [undefined, null, '']) {
-        await assert.rejects(
-            (async () => cryptoHelpers.deriveVaultKey(value, salt))(),
-            error => error instanceof Error
-                && error.message === 'Vault unlock cancelled'
-                && error.code !== 'ERR_INVALID_ARG_TYPE',
-        )
+test('empty Enter, cancel and dismiss all reject as a cancelled unlock', async () => {
+    for (const result of [
+        () => Promise.resolve({ passphrase: undefined, rememberFor: 1 }),
+        () => Promise.resolve({ passphrase: '', rememberFor: 1 }),
+        () => Promise.resolve(null),
+        () => Promise.reject(new Error('dismissed')),
+    ]) {
+        await assert.rejects(getPassphrase(result()), { message: 'Vault unlock cancelled' })
     }
 })
 
-test('encrypt/decrypt still round-trips with a real passphrase', async () => {
-    const vault = { config: { profiles: [{ id: 'local:demo' }] }, secrets: [] }
-    const stored = await cryptoHelpers.encryptVault(vault, 'correct-horse')
-    const decrypted = await cryptoHelpers.decryptVault(stored, 'correct-horse')
-    assert.deepEqual(decrypted.config, vault.config)
+test('a real passphrase is returned', async () => {
+    assert.equal(await getPassphrase(Promise.resolve({ passphrase: 'pw', rememberFor: 1 })), 'pw')
 })
