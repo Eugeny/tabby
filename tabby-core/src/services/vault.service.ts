@@ -183,7 +183,7 @@ export class VaultService {
         if (!_rememberedPassphrase) {
             const modal = this.ngbModal.open(UnlockVaultModalComponent)
             const result = await modal.result.catch(() => null)
-            if (!result) {
+            if (!result?.passphrase) {
                 throw new Error('Vault unlock cancelled')
             }
             const { passphrase, rememberFor } = result

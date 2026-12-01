@@ -491,7 +491,7 @@ export class ConfigService {
                     })
                     if (cancelResult.response === 1) {
                         this.platform.quit()
-                        return {}
+                        throw e
                     }
                     continue
                 }
@@ -508,6 +508,7 @@ export class ConfigService {
                 })
                 if (result.response === 2) {
                     this.platform.quit()
+                    throw e
                 }
                 if (result.response === 1) {
                     result = await this.platform.showMessageBox({
@@ -523,6 +524,7 @@ export class ConfigService {
                     })
                     if (result.response === 1) {
                         this.platform.quit()
+                        throw e
                     }
                     return {}
                 }
