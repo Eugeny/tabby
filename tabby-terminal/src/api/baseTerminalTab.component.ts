@@ -3,7 +3,7 @@ import { Spinner } from 'cli-spinner'
 import colors from 'ansi-colors'
 import { NgZone, OnInit, OnDestroy, Injector, ViewChild, HostBinding, Input, ElementRef, InjectFlags, Component } from '@angular/core'
 import { trigger, transition, style, animate, AnimationTriggerMetadata } from '@angular/animations'
-import { AppService, ConfigService, BaseTabComponent, HostAppService, HotkeysService, NotificationsService, Platform, LogService, Logger, SplitTabComponent, SubscriptionContainer, MenuItemOptions, PlatformService, HostWindowService, ResettableTimeout, TranslateService, ThemesService, FullyDefined, CommandContext, CommandLocation, CommandService } from 'tabby-core'
+import { AppService, ConfigService, BaseTabComponent, HostAppService, HotkeysService, NotificationsService, Platform, LogService, Logger, SplitTabComponent, SubscriptionContainer, MenuItemOptions, PlatformService, HostWindowService, ResettableTimeout, TranslateService, ThemesService, FullyDefined, CommandLocation, CommandService } from 'tabby-core'
 
 import { BaseSession } from '../session'
 import { TerminalNotification } from '../middleware/oscProcessing'
@@ -427,14 +427,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     }
 
     async buildContextMenu (): Promise<MenuItemOptions[]> {
-        const contexts: CommandContext[] = [{ tab: this }]
-
-        // Top-level tab menu
-        if (this.parent) {
-            contexts.unshift({ tab: this.parent })
-        }
-
-        return this.commands.buildContextMenu(contexts, CommandLocation.TabBodyMenu)
+        return this.commands.buildContextMenu([{ tab: this }], CommandLocation.TabBodyMenu)
     }
 
     /**

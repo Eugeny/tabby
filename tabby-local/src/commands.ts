@@ -84,6 +84,7 @@ export class LocalCommandProvider extends CommandProvider {
                 commands.push({
                     id: `local:new-tab-as-administrator-with-profile:${profile.id}`,
                     group: 'local:new-tab',
+                    parent: 'local:new-tab-as-administrator-with-profile',
                     label: profile.name,
                     fullLabel: this.translate.instant('New admin tab with profile: {profile}', { profile: profile.name }),
                     locations: [CommandLocation.TabBodyMenu, CommandLocation.TabHeaderMenu],

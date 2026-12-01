@@ -26,6 +26,7 @@ export class SSHCommandProvider extends CommandProvider {
         const commands: Command[] = [{
             id: 'ssh:open-sftp-panel',
             group: 'ssh:sftp',
+            weight: 10.5,
             label: this.translate.instant('Open SFTP panel'),
             locations: [CommandLocation.TabHeaderMenu, CommandLocation.TabBodyMenu],
             hotkey: 'open-sftp',
@@ -41,6 +42,7 @@ export class SSHCommandProvider extends CommandProvider {
             commands.push({
                 id: 'ssh:open-winscp',
                 group: 'ssh:sftp',
+                weight: 10.51,
                 label: this.translate.instant('Launch WinSCP'),
                 locations: [CommandLocation.TabHeaderMenu, CommandLocation.TabBodyMenu],
                 hotkey: 'launch-winscp',

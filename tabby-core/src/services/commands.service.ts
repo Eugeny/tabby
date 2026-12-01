@@ -7,11 +7,14 @@ import { HotkeysService } from './hotkeys.service'
 import { SelectorService } from './selector.service'
 import { firstBy } from 'thenby'
 
+const UNCLAIMED_HOTKEY_RECHECK_INTERVAL = 1000
+
 @Injectable({ providedIn: 'root' })
 export class CommandService {
     private lastCommand = Promise.resolve()
     private showingSelector = false
     private hotkeyProviders = new Map<string, Set<CommandProvider>>()
+    private unclaimedHotkeys = new Map<string, number>()
 
     constructor (
         private selector: SelectorService,
@@ -37,33 +40,34 @@ export class CommandService {
         buttons = buttons
             .sort((a: ToolbarButton, b: ToolbarButton) => (a.weight ?? 0) - (b.weight ?? 0))
 
-        let items: MenuItemOptions[] = []
+        const legacyItems: Command[] = []
         if (context.tab) {
-            for (const tabHeader of [false, true]) {
-                // Top-level tab menu
-                for (let section of await Promise.all(this.contextMenuProviders?.map(x => x.getItems(context.tab!, tabHeader)) ?? [])) {
-                    // eslint-disable-next-line @typescript-eslint/no-loop-func
-                    section = section.filter(item => !items.some(ex => ex.label === item.label))
-                    items = items.concat(section)
-                }
-                if (context.tab instanceof SplitTabComponent) {
-                    const tab = context.tab.getFocusedTab()
-                    if (tab) {
-                        for (let section of await Promise.all(this.contextMenuProviders?.map(x => x.getItems(tab, tabHeader)) ?? [])) {
-                            // eslint-disable-next-line @typescript-eslint/no-loop-func
-                            section = section.filter(item => !items.some(ex => ex.label === item.label))
-                            items = items.concat(section)
+            const menus: [boolean, CommandLocation][] = [[false, CommandLocation.TabBodyMenu], [true, CommandLocation.TabHeaderMenu]]
+            for (const [tabHeader, location] of menus) {
+                const sections = await Promise.all(this.contextMenuProviders?.map(x => x.getItems(context.tab!, tabHeader)) ?? [])
+                sections.forEach((section, providerIndex) => {
+                    for (const command of section.map(x => Command.fromMenuItem(x)).flat()) {
+                        const existing = legacyItems.find(x => x.id === command.id)
+                        if (existing) {
+                            if (!existing.locations.includes(location)) {
+                                existing.locations.push(location)
+                            }
+                            continue
                         }
+                        legacyItems.push({
+                            ...command,
+                            locations: [location],
+                            group: `legacy:${providerIndex}`,
+                            weight: this.contextMenuProviders![providerIndex].weight,
+                        })
                     }
-                }
+                })
             }
         }
 
-        items = items.filter(x => x.type !== 'separator')
-
         const commands = [
             ...buttons.map(x => Command.fromToolbarButton(x)),
-            ...items.map(x => Command.fromMenuItem(x)).flat(),
+            ...legacyItems,
         ]
 
         for (const provider of this.config.enabledServices(this.commandProviders)) {
@@ -74,6 +78,9 @@ export class CommandService {
             .filter(c => !this.config.store.commandBlacklist.includes(c.id))
             .sort((a, b) => (a.weight ?? 0) - (b.weight ?? 0))
             .map(command => {
+                // Plugins built against the older API may leave this out
+                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+                command.locations ??= []
                 if (command.run) {
                     const run = command.run
                     command.run = async () => {
@@ -91,8 +98,10 @@ export class CommandService {
 
         for (const commandSet of await Promise.all(context.map(x => this.getCommands(x)))) {
             for (const command of commandSet) {
-                // eslint-disable-next-line @typescript-eslint/no-loop-func
-                commands = commands.filter(x => x.id !== command.id)
+                if (command.id) {
+                    // eslint-disable-next-line @typescript-eslint/no-loop-func
+                    commands = commands.filter(x => x.id !== command.id)
+                }
                 commands.push(command)
             }
         }
@@ -130,9 +139,17 @@ export class CommandService {
             return found.filter(x => x).pop()
         }
         // ponytail: providers can't declare hotkeys up front, so remember which ones answered and
-        // only ask those; a miss (e.g. a terminal hotkey on the settings tab) still asks every provider
-        const command = await find([...this.hotkeyProviders.get(hotkey) ?? []])
-            ?? await find(this.config.enabledServices(this.commandProviders))
+        // only ask those; a miss (e.g. a terminal hotkey on the settings tab) still asks every provider.
+        // Most hotkeys aren't commands at all (Ctrl-C, Home, scrolling...) and asking is not free, so a
+        // hotkey nobody claimed isn't asked about again for a moment - held keys would otherwise ask on
+        // every repeat. Have providers declare their hotkeys if this window ever gets in the way.
+        let command = await find([...this.hotkeyProviders.get(hotkey) ?? []])
+        if (!command && Date.now() - (this.unclaimedHotkeys.get(hotkey) ?? 0) > UNCLAIMED_HOTKEY_RECHECK_INTERVAL) {
+            command = await find(this.config.enabledServices(this.commandProviders))
+            if (!command) {
+                this.unclaimedHotkeys.set(hotkey, Date.now())
+            }
+        }
         await command?.run?.()
     }
 
@@ -175,53 +192,42 @@ export class CommandService {
         }
     }
 
-    /** @hidden */
+    /**
+     * Each context contributes its own run of sections, in order - e.g. the tab's, then
+     * the focused pane's. A command that an earlier context already provided isn't repeated,
+     * so that the tab's "Close" isn't replaced by the pane's.
+     * @hidden
+     */
     async buildContextMenu (contexts: CommandContext[], location: CommandLocation): Promise<MenuItemOptions[]> {
-        let commands = await this.getCommandsWithContexts(contexts)
-
-        commands = commands.filter(x => x.locations.includes(location))
-        commands.sort(firstBy(x => x.weight ?? 0))
-
-        interface Group {
-            id?: string
-            weight: number
-            commands: Command[]
-        }
-
-        const groups: Group[] = []
-
-        for (const command of commands.filter(x => !x.parent)) {
-            let group = groups.find(x => x.id === command.group)
-            if (!group) {
-                group = {
-                    id: command.group,
-                    weight: 0,
-                    commands: [],
-                }
-                groups.push(group)
-            }
-            group.weight += command.weight ?? 0
-            group.commands.push(command)
-        }
-
-        groups.sort(firstBy(x => x.weight / x.commands.length))
-
-        function mapCommand (command: Command): MenuItemOptions {
-            const submenu = command.id ? commands.filter(x => x.parent === command.id).map(mapCommand) : []
-            return {
-                label: command.label,
-                submenu: submenu.length ? submenu : undefined,
-                checked: command.checked,
-                enabled: !!command.run || !!submenu.length,
-                type: command.checked !== undefined ? 'checkbox' : undefined,
-                click: () => command.run?.(),
-            }
-        }
-
+        const seen = new Set<string>()
         const items: MenuItemOptions[] = []
-        for (const group of groups) {
-            items.push({ type: 'separator' })
-            items.push(...group.commands.map(mapCommand))
+
+        for (const contextCommands of await Promise.all(contexts.map(x => this.getCommands(x)))) {
+            // getCommands() has sorted these by weight
+            const commands = contextCommands.filter(x => x.locations.includes(location) && !(x.id && seen.has(x.id)))
+            commands.filter(x => x.id).forEach(x => seen.add(x.id))
+
+            const mapCommand = (command: Command): MenuItemOptions => {
+                const submenu = command.id ? commands.filter(x => x.parent === command.id).map(mapCommand) : []
+                return {
+                    label: command.label,
+                    submenu: submenu.length ? submenu : undefined,
+                    checked: command.checked,
+                    enabled: !!command.run || !!submenu.length,
+                    type: command.checked !== undefined ? 'checkbox' : undefined,
+                    click: () => command.run?.(),
+                }
+            }
+
+            // Sections appear where their first command sorts
+            const groups = new Map<string|undefined, Command[]>()
+            for (const command of commands.filter(x => !x.parent)) {
+                groups.set(command.group, [...groups.get(command.group) ?? [], command])
+            }
+            for (const group of groups.values()) {
+                items.push({ type: 'separator' })
+                items.push(...group.map(mapCommand))
+            }
         }
 
         return items.slice(1)

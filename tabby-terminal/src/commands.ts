@@ -37,6 +37,7 @@ export class TerminalCommandProvider extends CommandProvider {
             commands.push({
                 id: 'terminal:show-toolbar',
                 group: 'terminal:misc',
+                weight: 1,
                 label: this.translate.instant('Show toolbar'),
                 locations: [CommandLocation.TabHeaderMenu, CommandLocation.TabBodyMenu],
                 run: async () => {
@@ -48,6 +49,7 @@ export class TerminalCommandProvider extends CommandProvider {
             commands.push({
                 id: 'terminal:copy-current-path',
                 group: 'terminal:misc',
+                weight: 1.01,
                 label: this.translate.instant('Copy current path'),
                 // Always runnable: copyCurrentPath() explains when the shell doesn't support it
                 locations: tab.session?.supportsWorkingDirectory() ? [CommandLocation.TabHeaderMenu, CommandLocation.TabBodyMenu] : [],
@@ -57,7 +59,8 @@ export class TerminalCommandProvider extends CommandProvider {
         }
         commands.push({
             id: 'terminal:focus-all-tabs',
-            group: 'core:panes',
+            group: 'terminal:misc',
+            weight: 1.02,
             label: this.translate.instant('Focus all tabs'),
             locations: [CommandLocation.TabHeaderMenu, CommandLocation.TabBodyMenu],
             hotkey: 'focus-all-tabs',
@@ -78,8 +81,10 @@ export class TerminalCommandProvider extends CommandProvider {
             commands.push({
                 id: 'terminal:focus-all-panes',
                 group: 'terminal:misc',
+                weight: 1.03,
                 label: this.translate.instant('Focus all panes'),
-                locations: [CommandLocation.TabHeaderMenu, CommandLocation.TabBodyMenu],
+                // In menus it's a pane's item; the hotkey also works with the whole tab as context
+                locations: tab.parent instanceof SplitTabComponent ? [CommandLocation.TabHeaderMenu, CommandLocation.TabBodyMenu] : [],
                 hotkey: 'pane-focus-all',
                 run: async () => {
                     this.multifocus.focusAllPanes()
@@ -90,7 +95,8 @@ export class TerminalCommandProvider extends CommandProvider {
         if (tab instanceof BaseTerminalTabComponent) {
             commands.push({
                 id: 'terminal:save-as-profile',
-                group: 'terminal:misc',
+                group: 'terminal:save-as-profile',
+                weight: 0.1,
                 label: this.translate.instant('Save as profile'),
                 locations: [CommandLocation.TabBodyMenu, CommandLocation.TabHeaderMenu],
                 run: async () => {
@@ -135,6 +141,7 @@ export class TerminalCommandProvider extends CommandProvider {
         if (tab instanceof ConnectableTerminalTabComponent) {
             commands.push({
                 id: 'terminal:disconnect',
+                weight: 1.2,
                 label: this.translate.instant('Disconnect'),
                 group: 'terminal:connection',
                 locations: [CommandLocation.TabHeaderMenu, CommandLocation.TabBodyMenu],
@@ -148,6 +155,7 @@ export class TerminalCommandProvider extends CommandProvider {
             })
             commands.push({
                 id: 'terminal:reconnect',
+                weight: 1.21,
                 label: this.translate.instant('Reconnect'),
                 group: 'terminal:connection',
                 locations: [CommandLocation.TabHeaderMenu, CommandLocation.TabBodyMenu],
@@ -166,7 +174,8 @@ export class TerminalCommandProvider extends CommandProvider {
                 id: 'terminal:copy',
                 label: this.translate.instant('Copy'),
                 locations: [CommandLocation.TabBodyMenu],
-                weight: -2,
+                group: 'terminal:clipboard',
+                weight: -10,
                 hotkey: 'copy',
                 run: async () => {
                     setTimeout(() => {
@@ -180,7 +189,8 @@ export class TerminalCommandProvider extends CommandProvider {
                 id: 'terminal:paste',
                 label: this.translate.instant('Paste'),
                 locations: [CommandLocation.TabBodyMenu],
-                weight: -1,
+                group: 'terminal:clipboard',
+                weight: -9.9,
                 hotkey: 'paste',
                 run: async () => tab.forEachFocusedTerminalPane(t => t.paste()),
             })
@@ -214,7 +224,7 @@ export class TerminalCommandProvider extends CommandProvider {
             // Deprecated TerminalContextMenuItemProvider bridge
             for (const provider of this.legacyProviders ?? []) {
                 for (const item of await provider.getItems(tab)) {
-                    commands.push(...Command.fromMenuItem(item))
+                    commands.push(...Command.fromMenuItem(item).map(x => ({ ...x, group: 'terminal:legacy', weight: 1.1 })))
                 }
             }
         }

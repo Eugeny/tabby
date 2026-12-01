@@ -41,9 +41,14 @@ export class Command {
      */
     checked?: boolean
 
+    // slugify() drops everything outside Latin script, which would leave every CJK-labelled item with the same ID
+    private static legacyID (label: string): string {
+        return slugify(label).toLowerCase() || label
+    }
+
     static fromToolbarButton (button: ToolbarButton): Command {
         const command = new Command()
-        command.id = `legacy:${slugify(button.title)}`
+        command.id = `legacy:${Command.legacyID(button.title)}`
         command.label = button.title
         command.run = async () => button.click?.()
         command.icon = button.icon
@@ -63,7 +68,7 @@ export class Command {
             return []
         }
         const commands: Command[] = [{
-            id: `legacy:${slugify(item.commandLabel ?? item.label).toLowerCase()}`,
+            id: `legacy:${Command.legacyID(item.commandLabel ?? item.label)}`,
             label: item.commandLabel ?? item.label,
             // No run = rendered disabled and kept out of the command palette
             run: (item.enabled ?? true) ? async () => item.click?.() : undefined,
@@ -74,7 +79,7 @@ export class Command {
         for (const submenu of item.submenu ?? []) {
             commands.push(...Command.fromMenuItem(submenu).map(x => ({
                 ...x,
-                id: `${commands[0].id}:${slugify(x.label).toLowerCase()}`,
+                id: `${commands[0].id}:${Command.legacyID(x.label)}`,
                 parent: commands[0].id,
             })))
         }

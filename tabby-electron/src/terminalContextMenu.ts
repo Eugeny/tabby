@@ -22,6 +22,8 @@ export class ExportTerminalContextMenu extends CommandProvider {
         }
         return [{
             id: 'electron:export-terminal-to-file',
+            group: 'terminal:legacy',
+            weight: 1.1,
             label: this.translate.instant('Export to file'),
             locations: [CommandLocation.TabHeaderMenu, CommandLocation.TabBodyMenu],
             run: async () => {

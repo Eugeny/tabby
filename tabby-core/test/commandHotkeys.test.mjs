@@ -13,7 +13,7 @@ function loadMethod (file, className, name, bindings = {}) {
     }).outputText
     return new Function(...Object.keys(bindings), code)(...Object.values(bindings))
 }
-const Probe = loadMethod('../src/services/commands.service.ts', 'CommandService', 'runHotkey')
+const Probe = loadMethod('../src/services/commands.service.ts', 'CommandService', 'runHotkey', { UNCLAIMED_HOTKEY_RECHECK_INTERVAL: 1000 })
 
 const split = { name: 'split' }, pane = { name: 'pane', parent: split }
 
@@ -28,6 +28,7 @@ function fixture () {
     ]
     const service = Object.assign(new Probe(), {
         hotkeyProviders: new Map(),
+        unclaimedHotkeys: new Map(),
         commandProviders: providers,
         config: { enabledServices: x => x },
         getActiveContexts: () => [{}, { tab: split }, { tab: pane }],
@@ -61,4 +62,16 @@ test('only asks the providers that answered a hotkey before', async () => {
     await f.service.runHotkey('paste')
     assert.deepEqual([...f.calls.keys()], ['terminal'])
     assert.deepEqual(f.ran, [['paste', 'pane'], ['paste', 'pane']])
+})
+
+test('a hotkey nobody claimed is not asked about again straight away', async () => {
+    const f = fixture()
+    await f.service.runHotkey('ctrl-c')
+    f.calls.clear()
+    await f.service.runHotkey('ctrl-c')
+    assert.equal(f.calls.size, 0)
+
+    f.service.unclaimedHotkeys.set('ctrl-c', Date.now() - 5000)
+    await f.service.runHotkey('ctrl-c')
+    assert.deepEqual([...f.calls.keys()], ['core', 'terminal'])
 })

@@ -103,21 +103,23 @@ export class CoreCommandProvider extends CommandProvider {
         if (context.tab) {
             const tab = context.tab
 
-            commands.push({
-                id: `core:close-tab`,
-                label: this.translate.instant('Close tab'),
-                locations: [CommandLocation.TabHeaderMenu],
-                weight: -35,
-                group: 'core:close',
-                hotkey: tab.parent ? undefined : 'close-tab',
-                run: tab.effectivelyPinned ? undefined : async () => {
-                    if (this.app.tabs.includes(tab)) {
-                        this.app.closeTab(tab, true)
-                    } else {
-                        tab.destroy()
-                    }
-                },
-            })
+            if (!tab.parent) {
+                commands.push({
+                    id: `core:close-tab`,
+                    label: this.translate.instant('Close tab'),
+                    locations: [CommandLocation.TabHeaderMenu],
+                    weight: 99,
+                    group: 'core:close',
+                    hotkey: 'close-tab',
+                    run: tab.effectivelyPinned ? undefined : async () => {
+                        if (this.app.tabs.includes(tab)) {
+                            this.app.closeTab(tab, true)
+                        } else {
+                            tab.destroy()
+                        }
+                    },
+                })
+            }
 
             commands.push({
                 id: `core:close`,
@@ -135,7 +137,7 @@ export class CoreCommandProvider extends CommandProvider {
                     id: 'core:close-other-tabs',
                     label: this.translate.instant('Close other tabs'),
                     locations: [CommandLocation.TabHeaderMenu],
-                    weight: -34,
+                    weight: 99.1,
                     group: 'core:close',
                     run: async () => {
                         for (const t of this.app.tabs.filter(x => x !== tab)) {
@@ -147,7 +149,7 @@ export class CoreCommandProvider extends CommandProvider {
                     id: 'core:close-tabs-to-the-right',
                     label: this.translate.instant('Close tabs to the right'),
                     locations: [CommandLocation.TabHeaderMenu],
-                    weight: -33,
+                    weight: 99.2,
                     group: 'core:close',
                     run: async () => {
                         for (const t of this.app.tabs.slice(this.app.tabs.indexOf(tab) + 1)) {
@@ -159,7 +161,7 @@ export class CoreCommandProvider extends CommandProvider {
                     id: 'core:close-tabs-to-the-left',
                     label: this.translate.instant('Close tabs to the left'),
                     locations: [CommandLocation.TabHeaderMenu],
-                    weight: -32,
+                    weight: 99.3,
                     group: 'core:close',
                     run: async () => {
                         for (const t of this.app.tabs.slice(0, this.app.tabs.indexOf(tab))) {
@@ -169,34 +171,36 @@ export class CoreCommandProvider extends CommandProvider {
                 }])
             }
 
-            commands.push({
-                id: 'core:rename-tab',
-                label: this.translate.instant('Rename tab'),
-                locations: [CommandLocation.TabHeaderMenu],
-                group: 'core:common',
-                weight: -13,
-                hotkey: tab.parent ? undefined : 'rename-tab',
-                run: async () => this.app.renameTab(tab),
-            })
-            commands.push({
-                id: 'core:duplicate-tab',
-                label: this.translate.instant('Duplicate tab'),
-                locations: [CommandLocation.TabHeaderMenu],
-                group: 'core:common',
-                weight: -12,
-                hotkey: tab.parent ? undefined : 'duplicate-tab',
-                run: async () => this.app.duplicateTab(tab),
-            })
-            commands.push({
-                id: 'core:pin-tab',
-                label: this.translate.instant('Pin tab'),
-                locations: [CommandLocation.TabHeaderMenu],
-                group: 'core:common',
-                weight: -11.5,
-                checked: tab.pinned,
-                hotkey: tab.parent ? undefined : 'pin-tab',
-                run: async () => this.app.toggleTabPinned(tab),
-            })
+            if (!tab.parent) {
+                commands.push({
+                    id: 'core:rename-tab',
+                    label: this.translate.instant('Rename tab'),
+                    locations: [CommandLocation.TabHeaderMenu],
+                    group: 'core:common',
+                    weight: -1.7,
+                    hotkey: 'rename-tab',
+                    run: async () => this.app.renameTab(tab),
+                })
+                commands.push({
+                    id: 'core:duplicate-tab',
+                    label: this.translate.instant('Duplicate tab'),
+                    locations: [CommandLocation.TabHeaderMenu],
+                    group: 'core:common',
+                    weight: -1.6,
+                    hotkey: 'duplicate-tab',
+                    run: async () => this.app.duplicateTab(tab),
+                })
+                commands.push({
+                    id: 'core:pin-tab',
+                    label: this.translate.instant('Pin tab'),
+                    locations: [CommandLocation.TabHeaderMenu],
+                    group: 'core:common',
+                    weight: -1.5,
+                    checked: tab.pinned,
+                    hotkey: 'pin-tab',
+                    run: async () => this.app.toggleTabPinned(tab),
+                })
+            }
 
             if (!tab.parent) {
                 // Act on the app's tab list, so only offered for the active top-level tab
@@ -220,25 +224,27 @@ export class CoreCommandProvider extends CommandProvider {
                     commands.push({ id: `core:${hotkey}`, label, locations: [], hotkey, run: async () => run() })
                 }
             }
-            commands.push({
-                id: 'core:tab-color',
-                label: this.translate.instant('Color'),
-                group: 'core:common',
-                locations: [CommandLocation.TabHeaderMenu],
-                weight: -11,
-            })
-            for (const color of TAB_COLORS) {
+            if (!tab.parent) {
                 commands.push({
-                    id: `core:tab-color-${color.name.toLowerCase()}`,
-                    parent: 'core:tab-color',
-                    label: this.translate.instant(color.name) ?? color.name,
-                    fullLabel: this.translate.instant('Set tab color to {color}', { color: this.translate.instant(color.name) }),
-                    checked: tab.color === color.value,
+                    id: 'core:tab-color',
+                    label: this.translate.instant('Color'),
+                    group: 'core:common',
                     locations: [CommandLocation.TabHeaderMenu],
-                    run: async () => {
-                        tab.color = color.value
-                    },
+                    weight: -1.4,
                 })
+                for (const color of TAB_COLORS) {
+                    commands.push({
+                        id: `core:tab-color-${color.name.toLowerCase()}`,
+                        parent: 'core:tab-color',
+                        label: this.translate.instant(color.name) ?? color.name,
+                        fullLabel: this.translate.instant('Set tab color to {color}', { color: this.translate.instant(color.name) }),
+                        checked: tab.color === color.value,
+                        locations: [CommandLocation.TabHeaderMenu],
+                        run: async () => {
+                            tab.color = color.value
+                        },
+                    })
+                }
             }
 
             if (tab.parent instanceof SplitTabComponent && tab.parent.getAllTabs().length > 1) {
@@ -247,7 +253,7 @@ export class CoreCommandProvider extends CommandProvider {
                     label: this.translate.instant('Rename pane'),
                     group: 'core:pane-title',
                     locations: [CommandLocation.TabBodyMenu],
-                    weight: -2,
+                    weight: -1.9,
                     run: async () => this.app.renameTab(tab),
                 })
                 commands.push({
@@ -255,7 +261,7 @@ export class CoreCommandProvider extends CommandProvider {
                     label: this.translate.instant('Show pane label'),
                     group: 'core:pane-title',
                     locations: [CommandLocation.TabBodyMenu],
-                    weight: -2,
+                    weight: -1.8,
                     checked: !!tab.customTitle && tab.customTitleVisible,
                     run: tab.customTitle ? async () => {
                         tab.setCustomTitleVisible(!tab.customTitleVisible)
@@ -269,8 +275,9 @@ export class CoreCommandProvider extends CommandProvider {
                 commands.push({
                     id: 'core:split',
                     label: this.translate.instant('Split'),
-                    group: 'core:panes',
-                    locations: [CommandLocation.TabBodyMenu],
+                    group: 'core:close',
+                    weight: 99.5,
+                    locations: [CommandLocation.TabBodyMenu, CommandLocation.TabHeaderMenu],
                 })
                 for (const dir of directions) {
                     commands.push({
@@ -287,7 +294,7 @@ export class CoreCommandProvider extends CommandProvider {
                             l: this.translate.instant('Split to the left'),
                             t: this.translate.instant('Split to the up'),
                         }[dir],
-                        locations: [CommandLocation.TabBodyMenu],
+                        locations: [CommandLocation.TabBodyMenu, CommandLocation.TabHeaderMenu],
                         parent: 'core:split',
                         hotkey: { r: 'split-right', b: 'split-bottom', l: 'split-left', t: 'split-top' }[dir],
                         run: async () => {
@@ -299,8 +306,10 @@ export class CoreCommandProvider extends CommandProvider {
                 commands.push({
                     id: 'core:switch-profile',
                     label: this.translate.instant('Switch profile'),
-                    group: 'core:common',
-                    locations: [CommandLocation.TabBodyMenu],
+                    group: 'core:profiles',
+                    weight: 10.1,
+                    // The hotkey works on any pane, the menu item needs something to tell apart
+                    locations: tab.parent.getAllTabs().length > 1 ? [CommandLocation.TabBodyMenu, CommandLocation.TabHeaderMenu] : [],
                     hotkey: 'switch-profile',
                     run: async () => this.switchTabProfile(tab),
                 })
@@ -338,6 +347,7 @@ export class CoreCommandProvider extends CommandProvider {
                     id: 'core:save-split-tab-as-profile',
                     label: this.translate.instant('Save layout as profile'),
                     group: 'core:common',
+                    weight: -1.3,
                     locations: [CommandLocation.TabHeaderMenu],
                     run: async () => {
                         const modal = this.ngbModal.open(PromptModalComponent)
@@ -388,7 +398,7 @@ export class TaskCompletionCommandProvider extends CommandProvider {
                 id: 'core:notify-when-done',
                 label: this.translate.instant('Notify when done'),
                 group: 'core:process',
-                weight: 0,
+                weight: 0.01,
                 checked: !!extTab.__completionNotificationEnabled,
                 locations: [CommandLocation.TabBodyMenu, CommandLocation.TabHeaderMenu],
                 run: async () => {
@@ -413,6 +423,7 @@ export class TaskCompletionCommandProvider extends CommandProvider {
             id: 'core:notify-on-activity',
             label: this.translate.instant('Notify on activity'),
             group: 'core:process',
+            weight: 0.02,
             checked: !!extTab.__outputNotificationSubscription,
             locations: [CommandLocation.TabBodyMenu, CommandLocation.TabHeaderMenu],
             run: async () => {
