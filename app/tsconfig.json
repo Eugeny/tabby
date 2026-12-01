@@ -28,7 +28,6 @@
     "compileOnSave": false,
     "exclude": [
         "dist",
-        "test",
         "node_modules",
         "*/node_modules",
         "tabby*",

@@ -19,10 +19,13 @@ import { parseArgs } from './cli'
 import { Application } from './app'
 import electronDebug from 'electron-debug'
 import { loadConfig } from './config'
-import { applyAppUserModelId } from './appUserModelId'
 
-// Before any window, tray or jump list exists, so all of them use the installer's ID
-applyAppUserModelId(app, process)
+// Must match appId in electron-builder.yml, which the installer writes into shortcuts. Set before
+// any window or jump list, or Electron generates its own ID and windows split from the pinned icon.
+// Dev builds keep the default so they don't take over the installed app's pin and jump list.
+if (process.platform === 'win32' && !process.defaultApp) {
+    app.setAppUserModelId('org.tabby')
+}
 
 const argv = parseArgs(process.argv, process.cwd())
 
