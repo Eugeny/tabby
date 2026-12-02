@@ -3,7 +3,7 @@ import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import colors from 'ansi-colors'
 import { Component, Injector, HostListener } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { GetRecoveryTokenOptions, Platform, ProfilesService, RecoveryToken } from 'tabby-core'
+import { GetRecoveryTokenOptions, Platform, ProfilesService, RecoveryToken, TabCloseContext } from 'tabby-core'
 import { BaseTerminalTabComponent, ConnectableTerminalTabComponent } from 'tabby-terminal'
 import { SSHService } from '../services/ssh.service'
 import { KeyboardInteractivePrompt, SSHSession } from '../session/ssh'
@@ -208,25 +208,14 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         modal.session = this.sshSession!
     }
 
-    async canClose (): Promise<boolean> {
+    async canClose (context?: TabCloseContext): Promise<boolean> {
         if (!this.session?.open) {
             return true
         }
         if (!(this.profile.options.warnOnClose ?? this.config.store.ssh.warnOnClose)) {
             return true
         }
-        return (await this.platform.showMessageBox(
-            {
-                type: 'warning',
-                message: this.translate.instant(_('Disconnect from {host}?'), this.profile.options),
-                buttons: [
-                    this.translate.instant(_('Disconnect')),
-                    this.translate.instant(_('Do not close')),
-                ],
-                defaultId: 0,
-                cancelId: 1,
-            },
-        )).response === 0
+        return this.confirmDisconnect(context)
     }
 
     async openSFTP (): Promise<void> {

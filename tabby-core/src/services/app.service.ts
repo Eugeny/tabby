@@ -15,6 +15,7 @@ import { ConfigService } from './config.service'
 import { TabRecoveryService } from './tabRecovery.service'
 import { TabsService, NewTabParameters } from './tabs.service'
 import { SelectorService } from './selector.service'
+import { canCloseTabs } from '../tabClose'
 
 class CompletionObserver {
     get done$ (): Observable<void> { return this.done }
@@ -544,10 +545,8 @@ export class AppService {
      * Attempts to close all tabs, returns false if one of the tabs blocked closure
      */
     async closeAllTabs (): Promise<boolean> {
-        for (const tab of this.tabs) {
-            if (!await tab.canClose()) {
-                return false
-            }
+        if (!await canCloseTabs(this.tabs)) {
+            return false
         }
         for (const tab of this.tabs) {
             tab.destroy(true)
