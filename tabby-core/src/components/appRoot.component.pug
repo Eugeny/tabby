@@ -75,8 +75,8 @@ title-bar(
                     )
 
             .btn-space.background(
-                [class.persistent]='config.store.appearance.frame == "thin"',
-                [class.drag]='config.store.appearance.frame == "thin" \
+                [class.persistent]='hasThinFrame()',
+                [class.drag]='hasThinFrame() \
                 && ((config.store.appearance.tabsLocation !== "left" && config.store.appearance.tabsLocation !== "right") || hostApp.platform !== Platform.macOS)'
             )
 
@@ -104,7 +104,7 @@ title-bar(
             )
 
             div.window-controls-spacer(
-                *ngIf='config.store.appearance.frame == "thin" && (hostApp.platform == Platform.Windows) && (config.store.appearance.tabsLocation == "top")',
+                *ngIf='hasThinFrame() && (hostApp.platform == Platform.Windows) && (config.store.appearance.tabsLocation == "top")',
             )
         .content
             start-page.content-tab.content-tab-active(*ngIf='ready && app.tabs.length == 0')
