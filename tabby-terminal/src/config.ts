@@ -27,6 +27,7 @@ export class TerminalConfigProvider extends ConfigProvider {
             desktopNotifications: true,
             bracketedPaste: true,
             background: 'theme',
+            transparentBackground: false,
             ligatures: false,
             cursor: 'block',
             cursorBlink: true,
