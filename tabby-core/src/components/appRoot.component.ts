@@ -233,12 +233,23 @@ export class AppRootComponent {
         this.hostWindow.toggleMaximize()
     }
 
+    protected hasThinFrame (): boolean {
+        const { frame } = this.config.store.appearance
+        if (frame !== 'native' || this.hostApp.platform !== Platform.Windows) {
+            return frame === 'thin'
+        }
+
+        // Windows can create the overlay before the encrypted frame preference is available.
+        const { windowControlsOverlay } = navigator as Navigator & { windowControlsOverlay?: { visible: boolean } }
+        return windowControlsOverlay?.visible ?? false
+    }
+
     protected isTitleBarNeeded (): boolean {
         return (
             this.config.store.appearance.frame === 'full'
             ||
                 this.hostApp.platform !== Platform.macOS
-                && this.config.store.appearance.frame === 'thin'
+                && this.hasThinFrame()
                 && this.config.store.appearance.tabsLocation !== 'top'
                 && (this.config.store.appearance.tabsLocation !== 'bottom' || this.hostApp.platform === Platform.Windows)
         )
