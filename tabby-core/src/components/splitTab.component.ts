@@ -6,6 +6,7 @@ import { TabsService, NewTabParameters } from '../services/tabs.service'
 import { HotkeysService } from '../services/hotkeys.service'
 import { TabRecoveryService } from '../services/tabRecovery.service'
 import { AppService } from '../services/app.service'
+import { canCloseTabs, TabCloseContext } from '../tabClose'
 
 export type SplitOrientation = 'v' | 'h'
 export type SplitDirection = 'r' | 't' | 'b' | 'l'
@@ -683,8 +684,8 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
     }
 
     /** @hidden */
-    async canClose (): Promise<boolean> {
-        return !(await Promise.all(this.getAllTabs().map(x => x.canClose()))).some(x => !x)
+    canClose (context?: TabCloseContext): Promise<boolean> {
+        return canCloseTabs(this.getAllTabs(), context)
     }
 
     /** @hidden */

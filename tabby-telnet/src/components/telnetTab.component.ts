@@ -1,7 +1,7 @@
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import colors from 'ansi-colors'
 import { Component, Injector } from '@angular/core'
-import { Platform } from 'tabby-core'
+import { Platform, TabCloseContext } from 'tabby-core'
 import { BaseTerminalTabComponent, ConnectableTerminalTabComponent } from 'tabby-terminal'
 import { TelnetProfile, TelnetSession } from '../session'
 
@@ -65,22 +65,11 @@ export class TelnetTabComponent extends ConnectableTerminalTabComponent<TelnetPr
         }
     }
 
-    async canClose (): Promise<boolean> {
+    async canClose (context?: TabCloseContext): Promise<boolean> {
         if (!this.session?.open) {
             return true
         }
-        return (await this.platform.showMessageBox(
-            {
-                type: 'warning',
-                message: this.translate.instant(_('Disconnect from {host}?'), this.profile.options),
-                buttons: [
-                    this.translate.instant(_('Disconnect')),
-                    this.translate.instant(_('Do not close')),
-                ],
-                defaultId: 0,
-                cancelId: 1,
-            },
-        )).response === 0
+        return this.confirmDisconnect(context)
     }
 
     protected isSessionExplicitlyTerminated (): boolean {

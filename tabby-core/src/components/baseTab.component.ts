@@ -3,6 +3,7 @@ import { EmbeddedViewRef, Injector, ViewContainerRef, ViewRef } from '@angular/c
 import { RecoveryToken } from '../api/tabRecovery'
 import { BaseComponent } from './base.component'
 import { ConfigService } from '../services/config.service'
+import { TabCloseContext } from '../tabClose'
 
 /**
  * Represents an active "process" inside a tab,
@@ -226,7 +227,7 @@ export abstract class BaseTabComponent extends BaseComponent {
     /**
      * Return false to prevent the tab from being closed
      */
-    async canClose (): Promise<boolean> {
+    async canClose (context?: TabCloseContext): Promise<boolean> { // eslint-disable-line @typescript-eslint/no-unused-vars
         return true
     }
 
