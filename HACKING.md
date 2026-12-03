@@ -23,6 +23,12 @@ sudo apt install libfontconfig-dev libsecret-1-dev libarchive-tools libnss3 liba
 yarn
 ```
 
+```
+# Linux (openSUSE packages are listed below)
+sudo zypper install fontconfig-devel libsecret-devel bsdtar mozilla-nss libatk-1_0-0 libatk-bridge-2_0-0 libgdk_pixbuf-2_0-0 libgtk-3-0 libgbm1 cmake
+yarn
+```
+
 _⚠️Note: If you forked this repository, you may need to pull down the tags from this repository before installing node modules. `git pull --tags upstream master`_
 
 Build Tabby:
