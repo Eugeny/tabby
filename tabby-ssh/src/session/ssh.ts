@@ -648,7 +648,7 @@ export class SSHSession {
             // Auto auth and >=3 keys found
             if (!this.profile.options.auth && this.allAuthMethods.filter(x => x.type === 'publickey').length >= 3) {
                 this.emitServiceMessage('The server has disconnected during authentication.')
-                this.emitServiceMessage('This may happen if too many private key authentication attemps are made.')
+                this.emitServiceMessage('This may happen if too many private key authentication attempts are made.')
                 this.emitServiceMessage('You can set the specific private key for authentication in the profile settings.')
             }
         })
