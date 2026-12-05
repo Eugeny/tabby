@@ -54,14 +54,14 @@ $tab-border-radius: 4px;
 
 .content.tabs-on-left > .tab-bar, .content.tabs-on-right > .tab-bar {
     height: 100%;
-    width: var(--side-tab-width);
+    width: min(var(--side-tab-width), max(50%, calc(100% - 120px)));
     overflow-y: auto;
     overflow-x: hidden;
     flex-direction: column;
     background: var(--theme-bg-more-2);
 
     .tabs {
-        width: var(--side-tab-width);
+        width: 100%;
         flex: none;
         flex-direction: column;
 
@@ -81,6 +81,29 @@ $tab-border-radius: 4px;
 
     ::ng-deep tab-header {
         width: 100% !important;
+    }
+}
+
+.tab-bar-resize-handle {
+    flex: 0 0 6px;
+    margin: 0 -3px;
+    z-index: 5;
+    cursor: col-resize;
+    touch-action: none;
+    -webkit-app-region: no-drag;
+
+    &:hover, .tab-bar-resizing & {
+        background: var(--theme-secondary);
+    }
+}
+
+::ng-deep .tab-bar-resizing {
+    &, * {
+        cursor: col-resize !important;
+    }
+
+    split-tab > .child {
+        transition: none;
     }
 }
 

@@ -75,6 +75,15 @@ export class AppRootComponent {
     unsortedTabs: BaseTabComponent[] = []
     updatesAvailable = false
     activeTransfers: FileTransfer[] = []
+    sideTabWidth: number|null = this.loadSideTabWidth()
+    tabBarResize: {
+        pointerId: number
+        startX: number
+        startWidth: number
+        location: string
+        handle: HTMLElement
+    }|null = null
+
     private logger: Logger
 
     constructor (
@@ -194,6 +203,76 @@ export class AppRootComponent {
 
     hasVerticalTabs () {
         return this.config.store.appearance.tabsLocation === 'left' || this.config.store.appearance.tabsLocation === 'right'
+    }
+
+    private loadSideTabWidth (): number|null {
+        try {
+            const width = Number(window.localStorage.getItem('sideTabWidth'))
+            return Number.isFinite(width) && width >= 120 && width <= 600 ? width : null
+        } catch {
+            return null
+        }
+    }
+
+    startTabBarResize (event: PointerEvent): void {
+        if (event.button !== 0 || !event.isPrimary || !this.hasVerticalTabs()) {
+            return
+        }
+        const handle = event.currentTarget as HTMLElement
+        handle.setPointerCapture(event.pointerId)
+        this.tabBarResize = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startWidth: handle.previousElementSibling!.getBoundingClientRect().width,
+            location: this.config.store.appearance.tabsLocation,
+            handle,
+        }
+        event.preventDefault()
+        event.stopPropagation()
+    }
+
+    onTabBarResize (event: PointerEvent): void {
+        const resize = this.tabBarResize
+        if (!resize || resize.pointerId !== event.pointerId) {
+            return
+        }
+        const available = resize.handle.parentElement!.clientWidth
+        const maxWidth = Math.max(120, Math.min(600, Math.max(available / 2, available - 120)))
+        const delta = (event.clientX - resize.startX) * (resize.location === 'right' ? -1 : 1)
+        this.sideTabWidth = Math.min(maxWidth, Math.max(120, resize.startWidth + delta))
+    }
+
+    @HostListener('window:blur')
+    stopTabBarResize (event?: PointerEvent): void {
+        const resize = this.tabBarResize
+        if (!resize || event && event.pointerId !== resize.pointerId) {
+            return
+        }
+        this.tabBarResize = null
+        if (resize.handle.hasPointerCapture(resize.pointerId)) {
+            resize.handle.releasePointerCapture(resize.pointerId)
+        }
+        if (this.sideTabWidth !== null) {
+            try {
+                window.localStorage.setItem('sideTabWidth', String(this.sideTabWidth))
+            } catch {
+                // Resizing still works when local storage is unavailable.
+            }
+        }
+    }
+
+    ngDoCheck (): void {
+        if (this.tabBarResize && (
+            !this.tabBarResize.handle.isConnected
+            || this.config.store.appearance.tabsLocation !== this.tabBarResize.location
+            || this.hostWindow.isFullscreen && !this.config.store.appearance.tabsInFullscreen
+        )) {
+            this.stopTabBarResize()
+        }
+    }
+
+    ngOnDestroy (): void {
+        this.stopTabBarResize()
     }
 
     get targetTabSize (): any {

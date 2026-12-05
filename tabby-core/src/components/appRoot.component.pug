@@ -19,6 +19,8 @@ title-bar(
         [class.tabs-on-left]='hasVerticalTabs() && config.store.appearance.tabsLocation == "left"',
         [class.tabs-titlebar-enabled]='isTitleBarNeeded()',
         [class.tabs-on-right]='hasVerticalTabs() && config.store.appearance.tabsLocation == "right"',
+        [class.tab-bar-resizing]='!!tabBarResize',
+        [style.--side-tab-width]='sideTabWidth === null ? null : sideTabWidth + "px"',
     )
         .tab-bar(
             *ngIf='!hostWindow.isFullscreen || config.store.appearance.tabsInFullscreen',
@@ -106,6 +108,14 @@ title-bar(
             div.window-controls-spacer(
                 *ngIf='config.store.appearance.frame == "thin" && (hostApp.platform == Platform.Windows) && (config.store.appearance.tabsLocation == "top")',
             )
+        .tab-bar-resize-handle(
+            *ngIf='hasVerticalTabs() && (!hostWindow.isFullscreen || config.store.appearance.tabsInFullscreen)',
+            (pointerdown)='startTabBarResize($event)',
+            (pointermove)='onTabBarResize($event)',
+            (pointerup)='stopTabBarResize($event)',
+            (pointercancel)='stopTabBarResize($event)',
+            (lostpointercapture)='stopTabBarResize($event)'
+        )
         .content
             start-page.content-tab.content-tab-active(*ngIf='ready && app.tabs.length == 0')
 
