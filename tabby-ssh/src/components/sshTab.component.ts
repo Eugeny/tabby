@@ -56,17 +56,6 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                 case 'end':
                     this.sendInput('\x1bOF' )
                     break
-                case 'restart-ssh-session':
-                    this.reconnect()
-                    break
-                case 'launch-winscp':
-                    if (this.sshSession) {
-                        this.ssh.launchWinSCP(this.sshSession)
-                    }
-                    break
-                case 'open-sftp':
-                    this.openSFTP()
-                    break
             }
         })
 
@@ -85,9 +74,11 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                     throw new Error(`${profile.options.host}: jump host "${profile.options.jumpHost}" not found in your config`)
                 }
 
+                // The non-multiplexed retry must not pick the same (possibly dead) jump connection from the cache again
                 const jumpSession = await this.setupOneSession(
                     this.injector,
                     this.profilesService.getConfigProxyForProfile<SSHProfile>(jumpConnection),
+                    multiplex,
                 )
 
                 jumpSession.ref()
@@ -110,7 +101,13 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                         originatorPort: 0,
                     })
                 } catch (err) {
-                    jumpSession.emitServiceMessage(colors.bgRed.black(' X ') + ` Could not set up port forward on ${jumpConnection.name}`)
+                    // A failure on a reused connection is retried on a fresh one first
+                    if (!multiplex) {
+                        this.notifications.error(
+                            this.translate.instant(_('Could not set up port forward on {host}'), { host: jumpConnection.name }),
+                            err.toString(),
+                        )
+                    }
                     throw err
                 }
             }

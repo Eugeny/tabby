@@ -3,9 +3,15 @@ import { Spinner } from 'cli-spinner'
 import colors from 'ansi-colors'
 import { NgZone, OnInit, OnDestroy, Injector, ViewChild, HostBinding, Input, ElementRef, InjectFlags, Component } from '@angular/core'
 import { trigger, transition, style, animate, AnimationTriggerMetadata } from '@angular/animations'
-import { AppService, ConfigService, BaseTabComponent, HostAppService, HotkeysService, NotificationsService, Platform, LogService, Logger, TabContextMenuItemProvider, SplitTabComponent, SubscriptionContainer, MenuItemOptions, PlatformService, HostWindowService, ResettableTimeout, TranslateService, ThemesService, FullyDefined, filterContextMenuItems, applyContextMenuOrder } from 'tabby-core'
+import { AppService, ConfigService, BaseTabComponent, HostAppService, HotkeysService, NotificationsService, Platform, LogService, Logger, SplitTabComponent, SubscriptionContainer, MenuItemOptions, PlatformService, HostWindowService, ResettableTimeout, TranslateService, ThemesService, FullyDefined, CommandLocation, CommandService } from 'tabby-core'
 
 import { BaseSession } from '../session'
+import { TerminalNotification } from '../middleware/oscProcessing'
+
+/** Progress reported via OSC 9;4 is removed if the program doesn't update it for this long */
+const REPORTED_PROGRESS_TIMEOUT = 15000
+/** Most OSC 99 notifications kept around so that the program can close them */
+const MAX_CLOSABLE_NOTIFICATIONS = 16
 
 import { Frontend } from '../frontends/frontend'
 import { XTermFrontend, XTermWebGLFrontend } from '../frontends/xtermFrontend'
@@ -14,7 +20,7 @@ import { ResizeEvent, BaseTerminalProfile } from './interfaces'
 import { TerminalDecorator } from './decorator'
 import { SearchPanelComponent } from '../components/searchPanel.component'
 import { MultifocusService } from '../services/multifocus.service'
-import { getTerminalBackgroundColor } from '../helpers'
+import { getTerminalBackgroundColor, normalizePasteLineEndings } from '../helpers'
 
 
 const INACTIVE_TAB_UNLOAD_DELAY = 1000 * 30
@@ -125,11 +131,11 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     protected notifications: NotificationsService
     protected log: LogService
     protected decorators: TerminalDecorator[] = []
-    protected contextMenuProviders: TabContextMenuItemProvider[]
     protected hostWindow: HostWindowService
     protected translate: TranslateService
     protected multifocus: MultifocusService
     protected themes: ThemesService
+    protected commands: CommandService
     // Deps end
 
     protected logger: Logger
@@ -138,6 +144,10 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     protected sessionChanged = new Subject<BaseSession|null>()
     protected recentInputs = ''
     private bellPlayer: HTMLAudioElement
+    /** When the program last reported progress via OSC 9;4, which takes over from output-based detection */
+    private progressReportedAt = 0
+    /** Shown OSC 99 notifications by ID */
+    private closableNotifications = new Map<string, Notification>()
     private termContainerSubscriptions = new SubscriptionContainer()
     private sessionHandlers = new SubscriptionContainer()
     private spinner = new Spinner({
@@ -204,31 +214,19 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         this.notifications = injector.get(NotificationsService)
         this.log = injector.get(LogService)
         this.decorators = injector.get<any>(TerminalDecorator, null, InjectFlags.Optional) as TerminalDecorator[]
-        this.contextMenuProviders = injector.get<any>(TabContextMenuItemProvider, null, InjectFlags.Optional) as TabContextMenuItemProvider[]
         this.hostWindow = injector.get(HostWindowService)
         this.translate = injector.get(TranslateService)
         this.multifocus = injector.get(MultifocusService)
         this.themes = injector.get(ThemesService)
+        this.commands = injector.get(CommandService)
 
         this.logger = this.log.create('baseTerminalTab')
         this.setTitle(this.translate.instant('Terminal'))
 
         this.subscribeUntilDestroyed(this.hotkeys.unfilteredHotkey$, async hotkey => {
-            if (!this.hasFocus) {
-                return
-            }
-            if (hotkey === 'search') {
-                this.showSearchPanel = true
-                setImmediate(() => {
-                    const input = this.element.nativeElement.querySelector('.search-input')
-                    const selectedText = (this.frontend?.getSelection() ?? '').trim()
-                    if (input && selectedText.length) {
-                        input.value = selectedText
-                    }
-
-                    input?.focus()
-                    input?.select()
-                })
+            // hotkey$ (and so terminal:search) is muted while an input has focus - e.g. the search box itself
+            if (hotkey === 'search' && this.hasFocus && document.querySelector('input:focus')) {
+                this.showSearch()
             }
         })
 
@@ -245,51 +243,6 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
                     } else {
                         this.forEachFocusedTerminalPane(tab => tab.sendInput('\x03'))
                     }
-                    break
-                case 'copy':
-                    this.frontend?.copySelection()
-                    this.frontend?.clearSelection()
-                    this.notifications.notice(this.translate.instant('Copied'))
-                    break
-                case 'paste':
-                    this.forEachFocusedTerminalPane(tab => tab.paste())
-                    break
-                case 'select-all':
-                    this.frontend?.selectAll()
-                    break
-                case 'switch-meta-option': {
-                    const altIsMeta = !this.config.store.terminal.altIsMeta
-                    this.config.store.terminal.altIsMeta = altIsMeta
-                    this.config.save()
-                    // no config.changed$ listener here - re-apply to this tab now, others on focus
-                    this.configure()
-                    this.notifications.notice(this.translate.instant(
-                        altIsMeta ? 'Option key now sends Meta' : 'Option key now sends its normal character',
-                    ))
-                    break
-                }
-                case 'clear':
-                    this.forEachFocusedTerminalPane(tab => {
-                        const tabProfile = tab.profile
-                        const shellType: string = tabProfile.options?.shellType ?? ''
-                        const shellArgs: string[] = tabProfile.options?.args ?? []
-                        if (this.hostApp.platform === Platform.Windows && (shellType === 'powershell' || shellArgs.some(arg => arg.includes('clink')))) {
-                            // Windows PowerShell and cmd(Clink): send Ctrl+L to PTY (natively clears)
-                            tab.sendInput('\x0c')
-                        } else {
-                            // Windows cmd(stock) and macOS/Linux: clear xterm buffer only
-                            tab.frontend?.clear()
-                        }
-                    })
-                    break
-                case 'zoom-in':
-                    this.forEachFocusedTerminalPane(tab => tab.zoomIn())
-                    break
-                case 'zoom-out':
-                    this.forEachFocusedTerminalPane(tab => tab.zoomOut())
-                    break
-                case 'reset-zoom':
-                    this.forEachFocusedTerminalPane(tab => tab.resetZoom())
                     break
                 case 'previous-word':
                     this.forEachFocusedTerminalPane(tab => {
@@ -333,26 +286,11 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
                         tab.sendInput('\x1b\r')
                     })
                     break
-                case 'copy-current-path':
-                    this.copyCurrentPath()
-                    break
-                case 'scroll-to-top':
-                    this.frontend?.scrollToTop()
-                    break
-                case 'scroll-page-up':
-                    this.frontend?.scrollPages(-1)
-                    break
                 case 'scroll-up':
                     this.frontend?.scrollLines(-1)
                     break
                 case 'scroll-down':
                     this.frontend?.scrollLines(1)
-                    break
-                case 'scroll-page-down':
-                    this.frontend?.scrollPages(1)
-                    break
-                case 'scroll-to-bottom':
-                    this.frontend?.scrollToBottom()
                     break
             }
         })
@@ -360,8 +298,6 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         this.bellPlayer = document.createElement('audio')
         this.bellPlayer.src = require('../bell.ogg')
         this.bellPlayer.load()
-
-        this.contextMenuProviders.sort((a, b) => a.weight - b.weight)
     }
 
     /** @hidden */
@@ -401,7 +337,14 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
             })
 
             setTimeout(() => {
-                this.session?.resize(columns, rows)
+                // Send the *current* size, not the one captured when the frontend
+                // first reported: if the layout settles to a different size while
+                // the session is still connecting, the captured value would arrive
+                // last and revert the pty to a stale geometry, permanently
+                // desyncing the shell's idea of the terminal size (#11759).
+                if (this.session) {
+                    this.session.resize(this.size.columns, this.size.rows)
+                }
             }, 1000)
 
             this.session?.releaseInitialDataBuffer()
@@ -484,21 +427,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     }
 
     async buildContextMenu (): Promise<MenuItemOptions[]> {
-        const disabledIds = this.config.store.contextMenu?.disabledPaneItems ?? []
-        const order = this.config.store.contextMenu?.paneItemsOrder ?? []
-        let items: MenuItemOptions[] = []
-        for (let section of await Promise.all(this.contextMenuProviders.map(x => x.getItems(this)))) {
-            section = filterContextMenuItems(section, disabledIds)
-            if (!section.length) {
-                continue
-            }
-            items = items.concat(section)
-            items.push({ type: 'separator' })
-        }
-        if (items.length) {
-            items.splice(items.length - 1, 1)
-        }
-        return applyContextMenuOrder(items, order)
+        return this.commands.buildContextMenu([{ tab: this }], CommandLocation.TabBodyMenu)
     }
 
     /**
@@ -528,7 +457,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
             throw new Error('Frontend not ready')
         }
 
-        if (this.config.store.terminal.detectProgress) {
+        if (this.config.store.terminal.detectProgress && Date.now() - this.progressReportedAt > REPORTED_PROGRESS_TIMEOUT) {
             const percentageMatch = /(^|[^\d])(\d+(\.\d+)?)%([^\d]|$)/.exec(data)
             if (!this.alternateScreenActive && percentageMatch) {
                 const percentage = percentageMatch[3] ? parseFloat(percentageMatch[2]) : parseInt(percentageMatch[2])
@@ -544,18 +473,13 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     }
 
     async paste (): Promise<void> {
-        let data = this.platform.readClipboard()
-        if (this.hostApp.platform === Platform.Windows) {
-            data = data.replaceAll('\r\n', '\r')
-        } else {
-            data = data.replaceAll('\n', '\r')
-        }
+        let data = normalizePasteLineEndings(this.platform.readClipboard())
 
         if (this.config.store.terminal.replaceNewlinesWithSpacesOnPaste) {
             data = data.replace(/[\r\n]+/g, ' ')
         }
 
-        if (this.config.store.terminal.trimWhitespaceOnPaste && data.indexOf('\n') === data.length - 1) {
+        if (this.config.store.terminal.trimWhitespaceOnPaste && data.indexOf('\r') === data.length - 1) {
             // Ends with a newline and has no other line breaks
             data = data.substring(0, data.length - 1)
         }
@@ -619,6 +543,20 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         this.frontend?.setZoom(this.zoom)
     }
 
+    showSearch (): void {
+        this.showSearchPanel = true
+        setImmediate(() => {
+            const input = this.element.nativeElement.querySelector('.search-input')
+            const selectedText = (this.frontend?.getSelection() ?? '').trim()
+            if (input && selectedText.length) {
+                input.value = selectedText
+            }
+
+            input?.focus()
+            input?.select()
+        })
+    }
+
     async copyCurrentPath (): Promise<void> {
         let cwd: string|null = null
         if (this.session?.supportsWorkingDirectory()) {
@@ -666,6 +604,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     }
 
     private rightMouseDownTime = 0
+    private rightClickLeftToApp = false
 
     protected async handleRightMouseDown (event: MouseEvent): Promise<void> {
         event.preventDefault()
@@ -683,6 +622,15 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
             || this.config.store.terminal.rightClick === 'clipboard') {
             const duration = Date.now() - this.rightMouseDownTime
             if (duration < 250) {
+                // A right click doesn't fire the `click` event that normally focuses a
+                // terminal pane, so activate/focus this pane before pasting: the
+                // clipboard text should land in the prompt under the cursor (and
+                // subsequent keystrokes should go there) without a prior click.
+                if (this.parent instanceof SplitTabComponent && !this.parent._allFocusMode && this.parent.getFocusedTab() !== this) {
+                    this.parent.focus(this)
+                } else {
+                    this.frontend?.focus()
+                }
                 if (this.config.store.terminal.rightClick === 'paste') {
                     this.paste()
                 } else if (this.config.store.terminal.rightClick === 'clipboard') {
@@ -721,7 +669,8 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         this.termContainerSubscriptions.subscribe(this.focused$, () => this.frontend && (this.frontend.enableResizing = true))
         this.termContainerSubscriptions.subscribe(this.blurred$, () => this.frontend && (this.frontend.enableResizing = false))
 
-        this.termContainerSubscriptions.subscribe(this.frontend.mouseEvent$, event => {
+        const frontend = this.frontend
+        this.termContainerSubscriptions.subscribe(frontend.mouseEvent$, event => {
             if (event.type === 'mousedown') {
                 if (event.which === 1) {
                     this.multifocus.cancel()
@@ -735,13 +684,21 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
                     return
                 }
                 if (event.which === 3 || event.which === 1 && event.ctrlKey) {
-                    this.handleRightMouseDown(event)
+                    // Right-click is off and the app tracks the mouse: xterm has reported
+                    // the press and listens for the release on `document`, so leave both
+                    // events alone. Decided on the press, as the app may change modes in response.
+                    this.rightClickLeftToApp = this.config.store.terminal.rightClick === 'off' && frontend.isMouseTrackingActive()
+                    if (!this.rightClickLeftToApp) {
+                        this.handleRightMouseDown(event)
+                    }
                     return
                 }
             }
             if (event.type === 'mouseup') {
                 if (event.which === 3 || event.which === 1 && event.ctrlKey) {
-                    this.handleRightMouseUp(event)
+                    if (!this.rightClickLeftToApp) {
+                        this.handleRightMouseUp(event)
+                    }
                     return
                 }
             }
@@ -848,6 +805,61 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
             this.platform.setClipboard({ text: content })
             this.notifications.notice(this.translate.instant('Copied'))
         })
+
+        this.attachSessionHandler(this.session.oscProcessor.notificationRequested$, notification => {
+            this.showTerminalNotification(notification)
+        })
+
+        this.attachSessionHandler(this.session.oscProcessor.notificationCloseRequested$, id => {
+            this.closableNotifications.get(id)?.close()
+            this.closableNotifications.delete(id)
+        })
+
+        this.attachSessionHandler(this.session.oscProcessor.progressReported$, progress => {
+            this.progressReportedAt = progress ? Date.now() : 0
+            this.setProgress(progress && (progress.value ?? 'indeterminate'), REPORTED_PROGRESS_TIMEOUT)
+        })
+    }
+
+    /**
+     * Shows a desktop notification requested by the program running in the terminal,
+     * unless the user is already looking at this terminal.
+     */
+    protected showTerminalNotification (notification: TerminalNotification): void {
+        const focused = this.hasFocus && document.hasFocus()
+        const visible = this.visibility.value && !document.hidden
+        if (!this.config.store.terminal.desktopNotifications || focused || notification.occasion === 'invisible' && visible) {
+            return
+        }
+        this.displayActivity()
+
+        const session = this.session
+        const { id } = notification
+        const shown = new Notification(notification.title ? notification.title : this.title, { body: notification.body })
+        shown.addEventListener('click', () => {
+            if (notification.focusOnClick) {
+                this.hostWindow.bringToFront()
+                const parent = this.app.getParentTab(this)
+                this.app.selectTab(parent ?? this)
+                parent?.focus(this)
+            }
+            if (notification.reportClick && session === this.session) {
+                session?.oscProcessor.reportNotificationClick(id)
+            }
+        })
+
+        if (id) {
+            this.closableNotifications.delete(id)
+            this.closableNotifications.set(id, shown)
+            shown.addEventListener('close', () => {
+                if (this.closableNotifications.get(id) === shown) {
+                    this.closableNotifications.delete(id)
+                }
+            })
+            if (this.closableNotifications.size > MAX_CLOSABLE_NOTIFICATIONS) {
+                this.closableNotifications.delete(this.closableNotifications.keys().next().value!)
+            }
+        }
     }
 
     /**
@@ -919,7 +931,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         }
     }
 
-    protected forEachFocusedTerminalPane (cb: (tab: BaseTerminalTabComponent<any>) => void): void {
+    forEachFocusedTerminalPane (cb: (tab: BaseTerminalTabComponent<any>) => void): void {
         if (this.parent && this.parent instanceof SplitTabComponent && this.parent._allFocusMode) {
             for (const tab of this.parent.getAllTabs()) {
                 if (tab instanceof BaseTerminalTabComponent) {

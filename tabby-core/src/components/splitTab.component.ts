@@ -5,6 +5,7 @@ import { TabRecoveryProvider, RecoveryToken } from '../api/tabRecovery'
 import { TabsService, NewTabParameters } from '../services/tabs.service'
 import { HotkeysService } from '../services/hotkeys.service'
 import { TabRecoveryService } from '../services/tabRecovery.service'
+import { AppService } from '../services/app.service'
 
 export type SplitOrientation = 'v' | 'h'
 export type SplitDirection = 'r' | 't' | 'b' | 'l'
@@ -136,6 +137,13 @@ export interface SplitSpannerInfo {
     index: number
 }
 
+export interface SplitPaneGeometry {
+    x: number
+    y: number
+    w: number
+    h: number
+}
+
 /**
  * Represents a tab drop zone
  */
@@ -183,6 +191,7 @@ export type SplitDropZoneInfo = {
             cdkAutoDropGroup='app-tabs'
             [tab]='tab'
             [parent]='this'
+            [geometry]='getPaneGeometry(tab)'
         >
         </split-tab-pane-label>
     `,
@@ -211,8 +220,14 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
     /** @hidden */
     _allFocusMode = false
 
+    /** The pane whose progress this tab is currently showing */
+    private progressSource: BaseTabComponent|null = null
+
     /** @hidden */
     _spannerResizing = false
+
+    /** @hidden */
+    _tabDragActive = false
 
     /**
      * Disables display of dynamic window/tab title provided by the shell
@@ -223,6 +238,7 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
     private focusedTab: BaseTabComponent|null = null
     private maximizedTab: BaseTabComponent|null = null
     private viewRefs: Map<BaseTabComponent, EmbeddedViewRef<any>> = new Map()
+    private paneGeometries = new Map<BaseTabComponent, SplitPaneGeometry>()
 
     private tabAdded = new Subject<BaseTabComponent>()
     private tabAdopted = new Subject<BaseTabComponent>()
@@ -260,11 +276,16 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
         private hotkeys: HotkeysService,
         private tabsService: TabsService,
         private tabRecovery: TabRecoveryService,
+        private app: AppService,
         injector: Injector,
     ) {
         super(injector)
         this.root = new SplitContainer()
         this.setTitle('')
+
+        this.subscribeUntilDestroyed(this.app.tabDragActive$, tab => {
+            this._tabDragActive = !!tab
+        })
 
         this.focused$.subscribe(() => {
             this.getAllTabs().forEach(x => x.emitFocused())
@@ -284,86 +305,10 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
             if (!this.hasFocus || !this.focusedTab) {
                 return
             }
-            switch (hotkey) {
-                case 'split-right':
-                    this.splitTab(this.focusedTab, 'r')
-                    break
-                case 'split-bottom':
-                    this.splitTab(this.focusedTab, 'b')
-                    break
-                case 'split-top':
-                    this.splitTab(this.focusedTab, 't')
-                    break
-                case 'split-left':
-                    this.splitTab(this.focusedTab, 'l')
-                    break
-                case 'pane-nav-left':
-                    this.navigate('l')
-                    break
-                case 'pane-nav-right':
-                    this.navigate('r')
-                    break
-                case 'pane-nav-up':
-                    this.navigate('t')
-                    break
-                case 'pane-nav-down':
-                    this.navigate('b')
-                    break
-                case 'pane-nav-previous':
-                    this.navigateLinear(-1)
-                    break
-                case 'pane-nav-next':
-                    this.navigateLinear(1)
-                    break
-                case 'pane-nav-1':
-                    this.navigateSpecific(0)
-                    break
-                case 'pane-nav-2':
-                    this.navigateSpecific(1)
-                    break
-                case 'pane-nav-3':
-                    this.navigateSpecific(2)
-                    break
-                case 'pane-nav-4':
-                    this.navigateSpecific(3)
-                    break
-                case 'pane-nav-5':
-                    this.navigateSpecific(4)
-                    break
-                case 'pane-nav-6':
-                    this.navigateSpecific(5)
-                    break
-                case 'pane-nav-7':
-                    this.navigateSpecific(6)
-                    break
-                case 'pane-nav-8':
-                    this.navigateSpecific(7)
-                    break
-                case 'pane-nav-9':
-                    this.navigateSpecific(8)
-                    break
-                case 'pane-maximize':
-                    if (this.maximizedTab) {
-                        this.maximize(null)
-                    } else if (this.getAllTabs().length > 1) {
-                        this.maximize(this.focusedTab)
-                    }
-                    break
-                case 'close-pane':
-                    this.focusedTab.destroy()
-                    break
-                case 'pane-increase-vertical':
-                    this.resizePane('v')
-                    break
-                case 'pane-decrease-vertical':
-                    this.resizePane('dv')
-                    break
-                case 'pane-increase-horizontal':
-                    this.resizePane('h')
-                    break
-                case 'pane-decrease-horizontal':
-                    this.resizePane('dh')
-                    break
+            // ponytail: pane-nav-N stay here rather than nine palette commands
+            const match = /^pane-nav-(\d)$/.exec(hotkey)
+            if (match) {
+                this.navigateSpecific(parseInt(match[1]) - 1)
             }
         })
     }
@@ -407,6 +352,10 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
 
     getMaximizedTab (): BaseTabComponent|null {
         return this.maximizedTab
+    }
+
+    getPaneGeometry (tab: BaseTabComponent): SplitPaneGeometry|null {
+        return this.paneGeometries.get(tab) ?? null
     }
 
     focus (tab: BaseTabComponent): void {
@@ -539,6 +488,7 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
         tab.removeFromContainer()
         tab.parent = null
         this.viewRefs.delete(tab)
+        this.clearProgressFrom(tab)
 
         this.layout()
 
@@ -561,6 +511,7 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
         this.attachTabView(newTab)
         tab.parent = null
         newTab.parent = this
+        this.clearProgressFrom(tab)
         this.recoveryStateChangedHint.next()
         this.onAfterTabAdded(newTab)
         this.updateTitle()
@@ -782,6 +733,7 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
         this.root.normalize()
         this._spanners = []
         this._dropZones = []
+        this.paneGeometries.clear()
         this.layoutInternal(this.root, 0, 0, 100, 100)
     }
 
@@ -822,10 +774,10 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
             return
         }
         const titles = [
-            this.getFocusedTab()?.title,
+            this.getFocusedTab()?.displayTitle,
             ...this.getAllTabs()
                 .filter(x => x !== this.getFocusedTab())
-                .map(x => x.title),
+                .map(x => x.displayTitle),
         ]
         this.setTitle([...new Set(titles)].join(' | '))
     }
@@ -836,7 +788,7 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
         tab.addEventListenerUntilDestroyed(ref.rootNodes[0], 'click', () => this.focus(tab))
         if (this.config.store.terminal.focusFollowsMouse) {
             tab.addEventListenerUntilDestroyed(ref.rootNodes[0], 'mousemove', () => {
-                if (this._spannerResizing) {
+                if (this._spannerResizing || this._tabDragActive) {
                     return
                 }
                 this.focus(tab)
@@ -857,7 +809,15 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
         )
         tab.subscribeUntilDestroyed(
             this.observeUntilChildDetached(tab, tab.progress$),
-            p => this.setProgress(p),
+            // The child clears its own progress
+            p => {
+                if (p !== null) {
+                    this.progressSource = tab
+                    this.setProgress(p, null)
+                } else {
+                    this.clearProgressFrom(tab)
+                }
+            },
         )
         if (tab.title) {
             this.updateTitle()
@@ -871,6 +831,14 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
         tab.destroyed$.subscribe(() => {
             this.removeTab(tab)
         })
+    }
+
+    // A pane that closes or is moved away never reports the end of its progress
+    private clearProgressFrom (tab: BaseTabComponent) {
+        if (this.progressSource === tab) {
+            this.progressSource = null
+            this.setProgress(null)
+        }
     }
 
     private observeUntilChildDetached<T> (tab: BaseTabComponent, event: Observable<T>): Observable<T> {
@@ -941,6 +909,10 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
             if (child instanceof SplitContainer) {
                 this.layoutInternal(child, childX, childY, childW, childH)
             } else {
+                const geometry: SplitPaneGeometry = child === this.maximizedTab
+                    ? { x: 5, y: 5, w: 90, h: 90 }
+                    : { x: childX, y: childY, w: childW, h: childH }
+                this.paneGeometries.set(child, geometry)
                 const viewRef = this.viewRefs.get(child)
                 if (viewRef) {
                     const element = viewRef.rootNodes[0]
@@ -948,17 +920,10 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
                     element.classList.toggle('maximized', child === this.maximizedTab)
                     element.classList.toggle('minimized', this.maximizedTab && child !== this.maximizedTab)
                     element.classList.toggle('focused', this._allFocusMode || child === this.focusedTab)
-                    element.style.left = `${childX}%`
-                    element.style.top = `${childY}%`
-                    element.style.width = `${childW}%`
-                    element.style.height = `${childH}%`
-
-                    if (child === this.maximizedTab) {
-                        element.style.left = '5%'
-                        element.style.top = '5%'
-                        element.style.width = '90%'
-                        element.style.height = '90%'
-                    }
+                    element.style.left = `${geometry.x}%`
+                    element.style.top = `${geometry.y}%`
+                    element.style.width = `${geometry.w}%`
+                    element.style.height = `${geometry.h}%`
                 }
             }
 

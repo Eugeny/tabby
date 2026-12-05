@@ -1,6 +1,4 @@
-export interface MenuItemOptions {
-    type?: 'normal' | 'separator' | 'submenu' | 'checkbox' | 'radio'
-    label?: string
+export type MenuItemOptions = {
     sublabel?: string
     enabled?: boolean
     checked?: boolean
@@ -15,4 +13,10 @@ export interface MenuItemOptions {
      * "Context menu" settings tab. Only top-level items that set this are configurable.
      */
     id?: string
-}
+} & ({
+    type: 'separator',
+    label?: string,
+} | {
+    type?: 'normal' | 'submenu' | 'checkbox' | 'radio',
+    label: string,
+})

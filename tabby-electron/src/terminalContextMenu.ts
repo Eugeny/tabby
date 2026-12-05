@@ -1,14 +1,12 @@
 import * as fs from 'fs'
 import { Injectable } from '@angular/core'
-import { MenuItemOptions, NotificationsService, TranslateService, ContextMenuItemDefinitionProvider, ContextMenuItemDefinition } from 'tabby-core'
-import { BaseTerminalTabComponent, TerminalContextMenuItemProvider } from 'tabby-terminal'
+import { Command, CommandContext, CommandLocation, CommandProvider, NotificationsService, TranslateService, ContextMenuItemDefinitionProvider, ContextMenuItemDefinition } from 'tabby-core'
+import { BaseTerminalTabComponent } from 'tabby-terminal'
 import { ElectronService } from './services/electron.service'
 
 /** @hidden */
-@Injectable()
-export class ExportTerminalContextMenu extends TerminalContextMenuItemProvider {
-    weight = 0
-
+@Injectable({ providedIn: 'root' })
+export class ExportTerminalContextMenu extends CommandProvider {
     constructor (
         private electron: ElectronService,
         private notifications: NotificationsService,
@@ -17,30 +15,35 @@ export class ExportTerminalContextMenu extends TerminalContextMenuItemProvider {
         super()
     }
 
-    async getItems (tab: BaseTerminalTabComponent<any>): Promise<MenuItemOptions[]> {
-        return [
-            {
-                id: 'export-to-file',
-                label: this.translate.instant('Export to file'),
-                click: async () => {
-                    const frontend = tab.frontend
-                    if (!frontend) {
-                        return
-                    }
-                    const result = await this.electron.dialog.showSaveDialog({
-                        defaultPath: 'terminal.txt',
-                    })
-                    if (!result.filePath) {
-                        return
-                    }
-                    frontend.selectAll()
-                    const content = frontend.getSelection()
-                    frontend.clearSelection()
-                    await fs.promises.writeFile(result.filePath, content)
-                    this.notifications.info(this.translate.instant('Saved to {path}', { path: result.filePath }))
-                },
+    async provide (context: CommandContext): Promise<Command[]> {
+        const tab = context.tab
+        if (!(tab instanceof BaseTerminalTabComponent)) {
+            return []
+        }
+        return [{
+            id: 'electron:export-terminal-to-file',
+            group: 'terminal:legacy',
+            weight: 1.1,
+            label: this.translate.instant('Export to file'),
+            locations: [CommandLocation.TabHeaderMenu, CommandLocation.TabBodyMenu],
+            run: async () => {
+                const frontend = tab.frontend
+                if (!frontend) {
+                    return
+                }
+                const result = await this.electron.dialog.showSaveDialog({
+                    defaultPath: 'terminal.txt',
+                })
+                if (!result.filePath) {
+                    return
+                }
+                frontend.selectAll()
+                const content = frontend.getSelection()
+                frontend.clearSelection()
+                await fs.promises.writeFile(result.filePath, content)
+                this.notifications.info(this.translate.instant('Saved to {path}', { path: result.filePath }))
             },
-        ]
+        }]
     }
 }
 
@@ -52,11 +55,8 @@ export class ElectronContextMenuItemDefinitions extends ContextMenuItemDefinitio
     }
 
     getItems (): ContextMenuItemDefinition[] {
-        // Weight mirrors LegacyContextMenu's real `weight = 1` (the wrapper
-        // that actually places this item at runtime, not
-        // ExportTerminalContextMenu's own unused weight).
         return [
-            { id: 'export-to-file', name: this.translate.instant('Export to file'), weight: 1 },
+            { id: 'export-to-file', name: this.translate.instant('Export to file'), weight: 1.1 },
         ]
     }
 }

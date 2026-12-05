@@ -1,7 +1,7 @@
 import { Injectable, Inject } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { TranslateService } from '@ngx-translate/core'
-import { Observable, Subject, AsyncSubject, takeUntil, debounceTime } from 'rxjs'
+import { Observable, Subject, BehaviorSubject, AsyncSubject, takeUntil, debounceTime } from 'rxjs'
 
 import { BaseTabComponent } from '../components/baseTab.component'
 import { SplitTabComponent } from '../components/splitTab.component'
@@ -72,7 +72,7 @@ export class AppService {
     private tabOpened = new Subject<BaseTabComponent>()
     private tabRemoved = new Subject<BaseTabComponent>()
     private tabClosed = new Subject<BaseTabComponent>()
-    private tabDragActive = new Subject<BaseTabComponent|null>()
+    private tabDragActive = new BehaviorSubject<BaseTabComponent|null>(null)
     private ready = new AsyncSubject<void>()
     private recoveryStateChangedHint = new Subject<void>()
 
@@ -126,8 +126,13 @@ export class AppService {
             }
         })
 
-        this.tabClosed$.subscribe(() => {
+        this.tabClosed$.subscribe(async () => {
             if (!this.tabs.length && this.config.store.appearance.lastTabClosesWindow) {
+                try {
+                    await this.tabRecovery.saveTabs(this.tabs)
+                } catch (error) {
+                    console.warn('Could not save the recovery state before closing the window:', error)
+                }
                 this.hostWindow.close()
             }
         })
@@ -478,8 +483,7 @@ export class AppService {
         const modal = this.ngbModal.open(RenameTabModalComponent)
         modal.componentInstance.value = tab.customTitle || tab.title
         modal.result.then(result => {
-            tab.setTitle(result)
-            tab.customTitle = result
+            tab.setCustomTitle(result)
             if (tab === this._activeTab) {
                 this.hostWindow.setTitle(tab.customTitle || tab.title)
             }

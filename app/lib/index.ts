@@ -2,6 +2,7 @@
 import { logMainError } from './errors'
 
 import { app, ipcMain, Menu, dialog } from 'electron'
+import { execFile } from 'child_process'
 
 // set userData Path on portable version
 import './portable'
@@ -18,6 +19,13 @@ import { parseArgs } from './cli'
 import { Application } from './app'
 import electronDebug from 'electron-debug'
 import { loadConfig } from './config'
+
+// Must match appId in electron-builder.yml, which the installer writes into shortcuts. Set before
+// any window or jump list, or Electron generates its own ID and windows split from the pinned icon.
+// Dev builds keep the default so they don't take over the installed app's pin and jump list.
+if (process.platform === 'win32' && !process.defaultApp) {
+    app.setAppUserModelId('org.tabby')
+}
 
 const argv = parseArgs(process.argv, process.cwd())
 
@@ -36,7 +44,11 @@ process.mainModule = module
 const application = new Application(configStore)
 
 // Register tabby:// URL scheme
-if (process.defaultApp) {
+if (process.platform === 'linux') {
+    // setAsDefaultProtocolClient runs `xdg-settings set default-url-scheme-handler`,
+    // which in xdg-utils 1.1.3 also makes Tabby the text/html handler on GNOME-like desktops
+    execFile('xdg-mime', ['default', process.env.CHROME_DESKTOP ?? 'tabby.desktop', 'x-scheme-handler/tabby'], () => null)
+} else if (process.defaultApp) {
     if (process.argv.length >= 2) {
         app.setAsDefaultProtocolClient('tabby', process.execPath, [process.argv[1]])
     }
@@ -91,7 +103,7 @@ if (!app.requestSingleInstanceLock()) {
 
 app.on('ready', async () => {
     if (process.platform === 'darwin') {
-        app.dock.setMenu(Menu.buildFromTemplate([
+        app.dock?.setMenu(Menu.buildFromTemplate([
             {
                 label: 'New window',
                 click () {

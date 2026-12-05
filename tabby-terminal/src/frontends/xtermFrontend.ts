@@ -2,8 +2,9 @@ import deepEqual from 'deep-equal'
 import { BehaviorSubject, filter, firstValueFrom, fromEvent, takeUntil } from 'rxjs'
 import { Injector } from '@angular/core'
 import {
-    ConfigService, getCSSFontFamily, getWindows10Build, HostAppService, HotkeysService,
+    ConfigService, getCSSFontFamily, getWindows10Build, HostAppService, HotkeysService, isWindowsBuild,
     Platform, PlatformService, TerminalColorScheme, ThemesService,
+    WIN_BUILD_BUNDLED_CONPTY_SUPPORTED, WIN_BUILD_CONPTY_REFLOW_SUPPORTED,
 } from 'tabby-core'
 import { Frontend, SearchOptions, SearchState } from './frontend'
 import { Terminal, ITheme } from '@xterm/xterm'
@@ -14,10 +15,10 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import { ImageAddon } from '@xterm/addon-image'
-import { CanvasAddon } from '@xterm/addon-canvas'
 import { BaseTerminalProfile } from '../api/interfaces'
 import { getXtermBackgroundColor } from '../helpers'
 import { generatePalette } from '../generatePalette'
+import { disposeWebglAddon } from './webglAddon'
 import './xterm.css'
 
 const COLOR_NAMES = [
@@ -107,7 +108,6 @@ export class XTermFrontend extends Frontend {
     private serializeAddon = new SerializeAddon()
     private ligaturesAddon?: LigaturesAddon
     private webGLAddon?: WebglAddon
-    private canvasAddon?: CanvasAddon
     private opened = false
     private resizeObserver?: any
     private hostEventHandlers?: {
@@ -116,6 +116,7 @@ export class XTermFrontend extends Frontend {
         drop: (event: Event) => void
         mousedown: (event: Event) => void
         mouseup: (event: Event) => void
+        rightButtonCapture: (event: Event) => void
         mousewheel: (event: Event) => void
         contextmenu: (event: Event) => void
     }
@@ -150,10 +151,12 @@ export class XTermFrontend extends Frontend {
         this.xterm = new Terminal({
             allowTransparency: true,
             allowProposedApi: true,
-            overviewRulerWidth: 8,
+            overviewRuler: { width: 8 },
             windowsPty: process.platform === 'win32' ? {
                 backend: this.configService.store.terminal.useConPTY ? 'conpty' : 'winpty',
-                buildNumber: getWindows10Build(),
+                buildNumber: this.configService.store.terminal.useConPTY && isWindowsBuild(WIN_BUILD_BUNDLED_CONPTY_SUPPORTED)
+                    ? WIN_BUILD_CONPTY_REFLOW_SUPPORTED
+                    : getWindows10Build(),
             } : undefined,
         })
         this.flowControl = new FlowControl(this.xterm)
@@ -258,13 +261,28 @@ export class XTermFrontend extends Frontend {
                 return false
             }
 
-            const handled = keyboardEventHandler('keydown', event)
+            // xterm calls this handler for keypress and keyup too, so pass the real
+            // event type - labelling them all as keydown makes the hotkey service
+            // match the same keystroke several times.
+            const handled = keyboardEventHandler(event.type, event)
             if (!handled) {
                 // a hotkey claimed the event and already cancelled it
                 return false
             }
 
-            if (this.hostApp.platform === Platform.Linux && isIMETextKey(event)) {
+            // xterm 6 sends Alt+Left/Right as ESC[1;3D/C, which shells don't bind by default.
+            // Keep xterm 5's word-jump sequences.
+            if (
+                event.type === 'keydown' && event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey &&
+                (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+            ) {
+                const left = event.key === 'ArrowLeft'
+                const seq = this.hostApp.platform === Platform.macOS ? left ? '\x1bb' : '\x1bf' : left ? '\x1b[1;5D' : '\x1b[1;5C'
+                this.input.next(Buffer.from(seq, 'binary'))
+                return false
+            }
+
+            if (event.type === 'keydown' && this.hostApp.platform === Platform.Linux && isIMETextKey(event)) {
                 // Returning false keeps xterm from sending/cancelling keydown.
                 // The resulting keypress/input event contains either the IME
                 // commit string or the original character when IME is inactive.
@@ -292,7 +310,8 @@ export class XTermFrontend extends Frontend {
                     const savedViewportY = this.xterm.buffer.active.viewportY
 
                     this.fitAddon.fit()
-                    this.xtermCore.viewport._refresh()
+                    // xterm only re-syncs the scroll area when cols/rows change, not cell size
+                    this.xtermCore._viewport?.queueSync()
 
                     if (savedPinned) {
                         this.xtermCore._scrollToBottom()
@@ -400,14 +419,6 @@ export class XTermFrontend extends Frontend {
             ).subscribe(() => {
                 this.webGLAddon?.clearTextureAtlas()
             })
-        } else {
-            this.canvasAddon = new CanvasAddon()
-            this.xterm.loadAddon(this.canvasAddon)
-            this.platformService.displayMetricsChanged$.pipe(
-                takeUntil(this.destroyed$),
-            ).subscribe(() => {
-                this.canvasAddon?.clearTextureAtlas()
-            })
         }
 
         // Allow an animation frame
@@ -485,6 +496,19 @@ export class XTermFrontend extends Frontend {
             drop: event => this.drop.next(event as DragEvent),
             mousedown: event => this.mouseEvent.next(event as MouseEvent),
             mouseup: event => this.mouseEvent.next(event as MouseEvent),
+            rightButtonCapture: event => {
+                // Tabby handles right-click itself (menu/paste/copy), so don't let
+                // xterm also report it to apps with mouse tracking enabled - some of
+                // them paste on right-click, doubling the paste.
+                // With right-click turned off, the click is the app's instead.
+                const e = event as MouseEvent
+                const rightClick = e.button === 2 || e.button === 0 && e.ctrlKey
+                if (rightClick && this.isMouseTrackingActive() && this.configService.store.terminal.rightClick !== 'off') {
+                    // "immediate" also skips our own bubble listener when the host itself is the target
+                    event.stopImmediatePropagation()
+                    this.mouseEvent.next(e)
+                }
+            },
             mousewheel: event => this.mouseEvent.next(event as MouseEvent),
             contextmenu: event => {
                 event.preventDefault()
@@ -497,6 +521,8 @@ export class XTermFrontend extends Frontend {
         host.addEventListener('drop', this.hostEventHandlers.drop)
         host.addEventListener('mousedown', this.hostEventHandlers.mousedown)
         host.addEventListener('mouseup', this.hostEventHandlers.mouseup)
+        host.addEventListener('mousedown', this.hostEventHandlers.rightButtonCapture, true)
+        host.addEventListener('mouseup', this.hostEventHandlers.rightButtonCapture, true)
         host.addEventListener('mousewheel', this.hostEventHandlers.mousewheel)
         host.addEventListener('contextmenu', this.hostEventHandlers.contextmenu)
 
@@ -522,6 +548,8 @@ export class XTermFrontend extends Frontend {
             host.removeEventListener('drop', this.hostEventHandlers.drop)
             host.removeEventListener('mousedown', this.hostEventHandlers.mousedown)
             host.removeEventListener('mouseup', this.hostEventHandlers.mouseup)
+            host.removeEventListener('mousedown', this.hostEventHandlers.rightButtonCapture, true)
+            host.removeEventListener('mouseup', this.hostEventHandlers.rightButtonCapture, true)
             host.removeEventListener('mousewheel', this.hostEventHandlers.mousewheel)
             host.removeEventListener('contextmenu', this.hostEventHandlers.contextmenu)
             this.hostEventHandlers = undefined
@@ -541,8 +569,7 @@ export class XTermFrontend extends Frontend {
             this.detach(this.element)
         }
         super.destroy()
-        this.webGLAddon?.dispose()
-        this.canvasAddon?.dispose()
+        disposeWebglAddon(this.webGLAddon)
         this.xterm.dispose()
     }
 
@@ -576,7 +603,22 @@ export class XTermFrontend extends Frontend {
     }
 
     focus (): void {
-        setTimeout(() => this.xterm.focus())
+        setTimeout(() => {
+            // Don't steal focus from modal dialogs (e.g. the SSH password prompt)
+            // or the tab's own overlay inputs - the deferred focus from a window
+            // focus event would otherwise land right after the user clicks into one
+            const active = document.activeElement
+            const tabHost = this.element?.parentElement
+            if (
+                active instanceof HTMLElement
+                && active !== this.xterm.textarea
+                && active.matches('input, textarea, select')
+                && ((tabHost?.contains(active) ?? false) || active.closest('ngb-modal-window') !== null)
+            ) {
+                return
+            }
+            this.xterm.focus()
+        })
     }
 
     async write (data: string): Promise<void> {
@@ -611,6 +653,11 @@ export class XTermFrontend extends Frontend {
         this.xterm.write('\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l')
         // Disable bracketed paste mode
         this.xterm.write('\x1b[?2004l')
+        // Re-enable the cursor (DECTCEM). The old session may have died while an
+        // application had hidden it with ?25l; the reused xterm keeps that state
+        // and the new shell does not necessarily emit ?25h, leaving no cursor
+        // after a reconnect (#11307).
+        this.xterm.write('\x1b[?25h')
     }
 
     visualBell (): void {
@@ -657,6 +704,7 @@ export class XTermFrontend extends Frontend {
             background: getXtermBackgroundColor(this.configService, this.themes, scheme),
             cursor: scheme.cursor,
             cursorAccent: scheme.cursorAccent,
+            overviewRulerBorder: '#00000000',
         }
 
         for (let i = 0; i < COLOR_NAMES.length; i++) {
@@ -693,9 +741,12 @@ export class XTermFrontend extends Frontend {
             }
         })
 
-        this.xtermCore.browser.isWindows = this.hostApp.platform === Platform.Windows
-        this.xtermCore.browser.isLinux = this.hostApp.platform === Platform.Linux
-        this.xtermCore.browser.isMac = this.hostApp.platform === Platform.macOS
+        this.xtermCore.browser = {
+            ...this.xtermCore.browser,
+            isWindows: this.hostApp.platform === Platform.Windows,
+            isLinux: this.hostApp.platform === Platform.Linux,
+            isMac: this.hostApp.platform === Platform.macOS,
+        }
 
         this.xterm.options.fontFamily = getCSSFontFamily(config)
         this.xterm.options.cursorStyle = {
@@ -703,6 +754,9 @@ export class XTermFrontend extends Frontend {
         }[config.terminal.cursor] || config.terminal.cursor
         this.xterm.options.cursorBlink = config.terminal.cursorBlink
         this.xterm.options.macOptionIsMeta = config.terminal.altIsMeta
+        if (this.hostApp.platform === Platform.macOS) {
+            this.xterm.options.rightClickSelectsWord = config.terminal.rightClickSelectsWord
+        }
         this.xterm.options.scrollback = config.terminal.scrollbackLines
         this.xterm.options.wordSeparator = config.terminal.wordSeparator
         this.xterm.options.drawBoldTextInBrightColors = config.terminal.drawBoldTextInBrightColors
@@ -787,6 +841,10 @@ export class XTermFrontend extends Frontend {
         return this.xterm.modes.bracketedPasteMode
     }
 
+    isMouseTrackingActive (): boolean {
+        return this.xterm.modes.mouseTrackingMode !== 'none'
+    }
+
     isAlternateScreenActive (): boolean {
         return this.xterm.buffer.active.type === 'alternate'
     }
@@ -832,7 +890,7 @@ export class XTermFrontend extends Frontend {
     }
 
     private onWebGLContextLoss (): void {
-        this.webGLAddon?.dispose()
+        disposeWebglAddon(this.webGLAddon)
         this.webGLAddon = undefined
         this.pendingRendererRecovery = true
         this.recoverRenderer()
@@ -864,9 +922,8 @@ export class XTermFrontend extends Frontend {
         const renderService = this.xtermCore._renderService
         renderService?.clear()
         // handleResize() alone is a no-op when cols/rows are unchanged
-        // resizeHandler() runs a real itAddon.fit() followed
-        // by an unconditional viewport._refresh(),
-        // forcing a full repaint
+        // resizeHandler() runs a real fitAddon.fit() and an
+        // explicit _renderRows(), forcing a full repaint
         this.resizeHandler()
         renderService?.handleResize(this.xterm.cols, this.xterm.rows)
     }

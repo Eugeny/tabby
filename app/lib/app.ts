@@ -44,7 +44,12 @@ export class Application {
                 return
             }
             for (const spec of specs) {
-                globalShortcut.register(spec, () => this.globalHotkey$.next())
+                // One invalid accelerator must not prevent the remaining hotkeys from registering
+                try {
+                    globalShortcut.register(spec, () => this.globalHotkey$.next())
+                } catch (error) {
+                    console.error(`Could not register the global hotkey ${spec}:`, error)
+                }
             }
         })
 
@@ -219,7 +224,7 @@ export class Application {
             return
         }
         this.tray?.destroy()
-        this.tray = null
+        this.tray = undefined
     }
 
     hasWindows (): boolean {
@@ -374,7 +379,7 @@ export class Application {
         ]
 
         if (process.env.TABBY_DEV) {
-            template[2].submenu['unshift']({ role: 'reload' })
+            template[2].submenu!['unshift']({ role: 'reload' })
         }
 
         Menu.setApplicationMenu(Menu.buildFromTemplate(template))
