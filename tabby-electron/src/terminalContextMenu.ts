@@ -1,6 +1,6 @@
 import * as fs from 'fs'
 import { Injectable } from '@angular/core'
-import { Command, CommandContext, CommandLocation, CommandProvider, NotificationsService, TranslateService } from 'tabby-core'
+import { Command, CommandContext, CommandLocation, CommandProvider, NotificationsService, TranslateService, ContextMenuItemDefinitionProvider, ContextMenuItemDefinition } from 'tabby-core'
 import { BaseTerminalTabComponent } from 'tabby-terminal'
 import { ElectronService } from './services/electron.service'
 
@@ -44,5 +44,19 @@ export class ExportTerminalContextMenu extends CommandProvider {
                 this.notifications.info(this.translate.instant('Saved to {path}', { path: result.filePath }))
             },
         }]
+    }
+}
+
+/** @hidden */
+@Injectable()
+export class ElectronContextMenuItemDefinitions extends ContextMenuItemDefinitionProvider {
+    constructor (private translate: TranslateService) {
+        super()
+    }
+
+    getItems (): ContextMenuItemDefinition[] {
+        return [
+            { id: 'export-to-file', name: this.translate.instant('Export to file'), weight: 1.1 },
+        ]
     }
 }

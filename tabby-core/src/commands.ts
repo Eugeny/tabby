@@ -15,6 +15,8 @@ import { TabsService } from './services/tabs.service'
 import { SplitLayoutProfilesService } from './profiles'
 import { TAB_COLORS } from './utils'
 import { Subscription } from 'rxjs'
+import { ConfigService } from './services/config.service'
+import { PlatformService } from './api/platform'
 
 /** @hidden */
 @Injectable({ providedIn: 'root' })
@@ -28,6 +30,8 @@ export class CoreCommandProvider extends CommandProvider {
         private ngbModal: NgbModal,
         private tabsService: TabsService,
         private hostWindow: HostWindowService,
+        private config: ConfigService,
+        private platform: PlatformService,
     ) {
         super()
     }
@@ -60,7 +64,46 @@ export class CoreCommandProvider extends CommandProvider {
         }
     }
 
+    private async closeTabOrPane (tab: BaseTabComponent, contextMenu: boolean): Promise<void> {
+        if (this.app.tabs.includes(tab)) {
+            await this.app.closeTab(tab, true, false, false, contextMenu ? 'contextMenu' : 'tab')
+        } else {
+            if (contextMenu && this.config.store.contextMenu?.confirmContextMenuClose) {
+                const result = await this.platform.showMessageBox({
+                    type: 'warning',
+                    message: this.translate.instant('Close "{name}"?', { name: tab.title }),
+                    buttons: [this.translate.instant('Close'), this.translate.instant('Cancel')],
+                    defaultId: 0,
+                    cancelId: 1,
+                })
+                if (result.response !== 0) {
+                    return
+                }
+            }
+            tab.destroy()
+        }
+    }
+
+    private async closeMultiple (tabs: BaseTabComponent[], contextMenu: boolean): Promise<void> {
+        if (contextMenu && this.config.store.contextMenu?.confirmContextMenuClose && tabs.length) {
+            const result = await this.platform.showMessageBox({
+                type: 'warning',
+                message: this.translate.instant('Close {count} tabs?', { count: tabs.length }),
+                buttons: [this.translate.instant('Close'), this.translate.instant('Cancel')],
+                defaultId: 0,
+                cancelId: 1,
+            })
+            if (result.response !== 0) {
+                return
+            }
+        }
+        for (const tab of tabs) {
+            await this.app.closeTab(tab, true, false, contextMenu, contextMenu ? 'contextMenu' : 'tab')
+        }
+    }
+
     async provide (context: CommandContext): Promise<Command[]> {
+        const contextMenu = context.contextMenu ?? false
         const commands: Command[] = [
             {
                 id: 'core:profile-selector',
@@ -111,13 +154,7 @@ export class CoreCommandProvider extends CommandProvider {
                     weight: 99,
                     group: 'core:close',
                     hotkey: 'close-tab',
-                    run: tab.effectivelyPinned ? undefined : async () => {
-                        if (this.app.tabs.includes(tab)) {
-                            this.app.closeTab(tab, true)
-                        } else {
-                            tab.destroy()
-                        }
-                    },
+                    run: tab.effectivelyPinned ? undefined : async () => this.closeTabOrPane(tab, contextMenu),
                 })
             }
 
@@ -127,9 +164,7 @@ export class CoreCommandProvider extends CommandProvider {
                 locations: [CommandLocation.TabBodyMenu],
                 weight: 99,
                 group: 'core:close',
-                run: tab.effectivelyPinned ? undefined : async () => {
-                    tab.destroy()
-                },
+                run: tab.effectivelyPinned ? undefined : async () => this.closeTabOrPane(tab, contextMenu),
             })
 
             if (!context.tab.parent) {
@@ -139,11 +174,7 @@ export class CoreCommandProvider extends CommandProvider {
                     locations: [CommandLocation.TabHeaderMenu],
                     weight: 99.1,
                     group: 'core:close',
-                    run: async () => {
-                        for (const t of this.app.tabs.filter(x => x !== tab)) {
-                            this.app.closeTab(t, true)
-                        }
-                    },
+                    run: async () => this.closeMultiple(this.app.tabs.filter(x => x !== tab), contextMenu),
                 },
                 {
                     id: 'core:close-tabs-to-the-right',
@@ -151,11 +182,7 @@ export class CoreCommandProvider extends CommandProvider {
                     locations: [CommandLocation.TabHeaderMenu],
                     weight: 99.2,
                     group: 'core:close',
-                    run: async () => {
-                        for (const t of this.app.tabs.slice(this.app.tabs.indexOf(tab) + 1)) {
-                            this.app.closeTab(t, true)
-                        }
-                    },
+                    run: async () => this.closeMultiple(this.app.tabs.slice(this.app.tabs.indexOf(tab) + 1), contextMenu),
                 },
                 {
                     id: 'core:close-tabs-to-the-left',
@@ -163,11 +190,7 @@ export class CoreCommandProvider extends CommandProvider {
                     locations: [CommandLocation.TabHeaderMenu],
                     weight: 99.3,
                     group: 'core:close',
-                    run: async () => {
-                        for (const t of this.app.tabs.slice(0, this.app.tabs.indexOf(tab))) {
-                            this.app.closeTab(t, true)
-                        }
-                    },
+                    run: async () => this.closeMultiple(this.app.tabs.slice(0, this.app.tabs.indexOf(tab)), contextMenu),
                 }])
             }
 

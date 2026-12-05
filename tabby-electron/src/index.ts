@@ -1,5 +1,5 @@
 import { NgModule } from '@angular/core'
-import { PlatformService, LogService, UpdaterService, DockingService, HostAppService, ThemesService, Platform, AppService, ConfigService, WIN_BUILD_FLUENT_BG_SUPPORTED, isWindowsBuild, HostWindowService, HotkeyProvider, ConfigProvider, FileProvider, TabProgress, CommandProvider } from 'tabby-core'
+import { PlatformService, LogService, UpdaterService, DockingService, HostAppService, ThemesService, Platform, AppService, ConfigService, WIN_BUILD_FLUENT_BG_SUPPORTED, isWindowsBuild, HostWindowService, HotkeyProvider, ConfigProvider, FileProvider, TabProgress, CommandProvider, ContextMenuItemDefinitionProvider } from 'tabby-core'
 import { TerminalColorSchemeProvider, TerminalDecorator } from 'tabby-terminal'
 import { SSHProfileImporter, AutoPrivateKeyLocator } from 'tabby-ssh'
 import { PTYInterface, ShellProvider, UACService } from 'tabby-local'
@@ -22,7 +22,7 @@ import { ElectronHotkeyProvider } from './hotkeys'
 import { toElectronAccelerator } from './globalHotkey'
 import { ElectronConfigProvider } from './config'
 import { EditSFTPContextMenu } from './sftpContextMenu'
-import { ExportTerminalContextMenu } from './terminalContextMenu'
+import { ExportTerminalContextMenu, ElectronContextMenuItemDefinitions } from './terminalContextMenu'
 import { OpenSSHImporter, PrivateKeyLocator, StaticFileImporter } from './sshImporters'
 import { ElectronPTYInterface } from './pty'
 import { PathDropDecorator } from './pathDrop'
@@ -79,6 +79,7 @@ import { VSDevToolsProvider } from './shells/vs'
         { provide: TerminalDecorator, useClass: PathDropDecorator, multi: true },
 
         { provide: CommandProvider, useExisting: ExportTerminalContextMenu, multi: true },
+        { provide: ContextMenuItemDefinitionProvider, useClass: ElectronContextMenuItemDefinitions, multi: true },
 
         // For WindowsDefaultShellProvider
         PowerShellCoreShellProvider,

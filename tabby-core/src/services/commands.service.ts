@@ -6,6 +6,8 @@ import { ConfigService } from './config.service'
 import { HotkeysService } from './hotkeys.service'
 import { SelectorService } from './selector.service'
 import { firstBy } from 'thenby'
+import { getContextMenuItemID } from '../api/contextMenuItemProvider'
+import { applyContextMenuOrder, filterContextMenuItems } from '../utils'
 
 const UNCLAIMED_HOTKEY_RECHECK_INTERVAL = 1000
 
@@ -201,8 +203,9 @@ export class CommandService {
     async buildContextMenu (contexts: CommandContext[], location: CommandLocation): Promise<MenuItemOptions[]> {
         const seen = new Set<string>()
         const items: MenuItemOptions[] = []
+        const contextMenu = location === CommandLocation.TabHeaderMenu || location === CommandLocation.TabBodyMenu
 
-        for (const contextCommands of await Promise.all(contexts.map(x => this.getCommands(x)))) {
+        for (const contextCommands of await Promise.all(contexts.map(x => this.getCommands({ ...x, contextMenu })))) {
             // getCommands() has sorted these by weight
             const commands = contextCommands.filter(x => x.locations.includes(location) && !(x.id && seen.has(x.id)))
             commands.filter(x => x.id).forEach(x => seen.add(x.id))
@@ -210,6 +213,7 @@ export class CommandService {
             const mapCommand = (command: Command): MenuItemOptions => {
                 const submenu = command.id ? commands.filter(x => x.parent === command.id).map(mapCommand) : []
                 return {
+                    id: getContextMenuItemID(command.id),
                     label: command.label,
                     submenu: submenu.length ? submenu : undefined,
                     checked: command.checked,
@@ -230,6 +234,19 @@ export class CommandService {
             }
         }
 
-        return items.slice(1)
+        if (!contextMenu) {
+            return items.slice(1)
+        }
+        const settings = this.config.store.contextMenu
+        const tabMenu = location === CommandLocation.TabHeaderMenu
+        const disabledIds = (tabMenu ? settings?.disabledTabItems : settings?.disabledPaneItems) ?? []
+        const order = (tabMenu ? settings?.tabItemsOrder : settings?.paneItemsOrder) ?? []
+        const filtered = filterContextMenuItems(items.slice(1), disabledIds)
+            .filter((item, index, all) => item.type !== 'separator'
+                || (index > 0 && index < all.length - 1 && all[index - 1].type !== 'separator'))
+        if (filtered[filtered.length - 1]?.type === 'separator') {
+            filtered.pop()
+        }
+        return applyContextMenuOrder(filtered, order)
     }
 }

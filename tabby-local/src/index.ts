@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms'
 import { NgbModule } from '@ng-bootstrap/ng-bootstrap'
 import { ToastrModule } from 'ngx-toastr'
 
-import TabbyCorePlugin, { TabRecoveryProvider, ConfigProvider, HotkeyProvider, CLIHandler, ProfileProvider, CommandProvider } from 'tabby-core'
+import TabbyCorePlugin, { TabRecoveryProvider, ConfigProvider, HotkeyProvider, CLIHandler, ProfileProvider, CommandProvider, ContextMenuItemDefinitionProvider } from 'tabby-core'
 import TabbyTerminalModule from 'tabby-terminal'
 import { SettingsTabProvider } from 'tabby-settings'
 
@@ -20,6 +20,7 @@ import { RecoveryProvider } from './recoveryProvider'
 import { ShellSettingsTabProvider } from './settings'
 import { TerminalConfigProvider } from './config'
 import { LocalTerminalHotkeyProvider } from './hotkeys'
+import { LocalContextMenuItemDefinitions } from './tabContextMenu'
 
 import { AutoOpenTabCLIHandler, OpenPathCLIHandler, TerminalCLIHandler } from './cli'
 import { LocalProfilesService } from './profiles'
@@ -44,6 +45,7 @@ import { LocalCommandProvider } from './commands'
         { provide: HotkeyProvider, useClass: LocalTerminalHotkeyProvider, multi: true },
 
         { provide: ProfileProvider, useClass: LocalProfilesService, multi: true },
+        { provide: ContextMenuItemDefinitionProvider, useClass: LocalContextMenuItemDefinitions, multi: true },
 
         { provide: CLIHandler, useClass: TerminalCLIHandler, multi: true },
         { provide: CLIHandler, useClass: OpenPathCLIHandler, multi: true },

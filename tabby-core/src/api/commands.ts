@@ -68,7 +68,7 @@ export class Command {
             return []
         }
         const commands: Command[] = [{
-            id: `legacy:${Command.legacyID(item.commandLabel ?? item.label)}`,
+            id: item.id ?? `legacy:${Command.legacyID(item.commandLabel ?? item.label)}`,
             label: item.commandLabel ?? item.label,
             // No run = rendered disabled and kept out of the command palette
             run: (item.enabled ?? true) ? async () => item.click?.() : undefined,
@@ -92,6 +92,8 @@ export class Command {
  */
 export interface CommandContext {
     tab?: BaseTabComponent,
+    /** @hidden */
+    contextMenu?: boolean,
 }
 
 /**
