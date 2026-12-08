@@ -19,6 +19,7 @@ import { BaseTerminalProfile } from '../api/interfaces'
 import { getXtermBackgroundColor } from '../helpers'
 import { generatePalette } from '../generatePalette'
 import { disposeWebglAddon } from './webglAddon'
+import { shouldIgnoreWindowsIMEKeyDown } from './windowsIme'
 import './xterm.css'
 
 const COLOR_NAMES = [
@@ -286,6 +287,12 @@ export class XTermFrontend extends Frontend {
                 // Returning false keeps xterm from sending/cancelling keydown.
                 // The resulting keypress/input event contains either the IME
                 // commit string or the original character when IME is inactive.
+                return false
+            }
+
+            if (shouldIgnoreWindowsIMEKeyDown(this.hostApp.platform === Platform.Windows, event)) {
+                // Returning false after xterm updates _keyDownSeen keeps xterm from
+                // calling CompositionHelper.keydown and prematurely flushing preedit.
                 return false
             }
 
