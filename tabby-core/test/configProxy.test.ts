@@ -54,7 +54,7 @@ test('unread and read-only default keys follow later default updates via __setDe
     assert.deepEqual(stored, { options: { host: 'example.com', user: 'alice' } })
 
     // A fresh proxy over the same stored profile also sees the updated defaults
-    const freshProxy: any = new ConfigProxy(stored, updatedDefaults)
+    const freshProxy: any = new ConfigProxy<any>(stored, updatedDefaults)
     assert.deepEqual([...freshProxy.options.privateKeys], ['~/.ssh/id_ed25519'])
     assert.deepEqual([...freshProxy.options.algorithms.kex], ['curve25519-sha256', 'mlkem768x25519-sha256'])
 })
