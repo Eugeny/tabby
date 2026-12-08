@@ -182,7 +182,8 @@ export class ConfigProxy<T extends AnyRec> {
             for (const key in defaults) {
                 if (isStructuralMember(defaults[key])) {
                     (this as any)[key].__cleanup()
-                    if (real[key] && Object.keys(real[key]).length === 0) {
+                    const child = real[key]
+                    if (child && Object.keys(child).length === 0) {
                         // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
                         delete real[key]
                     }
