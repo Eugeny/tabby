@@ -132,7 +132,6 @@ export class SSHProfileSettingsComponent implements ProfileSettingsComponent<SSH
             this.profile.options.algorithms[k] = Object.entries(this.algorithms[k])
                 .filter(([, v]) => !!v)
                 .map(([key]) => key)
-            if(k !== SSHAlgorithmType.COMPRESSION) { this.profile.options.algorithms[k].sort() }
         }
 
         if (this.connectionMode !== 'jumpHost') {
