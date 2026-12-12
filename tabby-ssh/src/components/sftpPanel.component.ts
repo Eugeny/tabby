@@ -1,10 +1,9 @@
 import * as C from 'constants'
 import { posix as path } from 'path'
-import { Component, Input, Output, EventEmitter, Inject, Optional } from '@angular/core'
-import { FileUpload, DirectoryUpload, DirectoryDownload, MenuItemOptions, NotificationsService, PlatformService } from 'tabby-core'
+import { Component, Input, Output, EventEmitter } from '@angular/core'
+import { FileUpload, DirectoryUpload, DirectoryDownload, MenuItemOptions, NotificationsService, PlatformService, CommandService, CommandLocation } from 'tabby-core'
 import { SFTPSession, SFTPFile } from '../session/sftp'
 import { SSHSession } from '../session/ssh'
-import { SFTPContextMenuItemProvider } from '../api'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { SFTPCreateDirectoryModalComponent } from './sftpCreateDirectoryModal.component'
 
@@ -31,15 +30,14 @@ export class SFTPPanelComponent {
     editingPath: string|null = null
     showFilter = false
     filterText = ''
+    private navigationGeneration = 0
 
     constructor (
         private ngbModal: NgbModal,
         private notifications: NotificationsService,
         public platform: PlatformService,
-        @Optional() @Inject(SFTPContextMenuItemProvider) protected contextMenuProviders: SFTPContextMenuItemProvider[],
-    ) {
-        this.contextMenuProviders.sort((a, b) => a.weight - b.weight)
-    }
+        private commands: CommandService,
+    ) { }
 
     async ngOnInit (): Promise<void> {
         this.sftp = await this.session.openSFTP()
@@ -53,6 +51,7 @@ export class SFTPPanelComponent {
     }
 
     async navigate (newPath: string, fallbackOnError = true): Promise<void> {
+        const generation = ++this.navigationGeneration
         const previousPath = this.path
         this.path = newPath
         this.pathChange.next(this.path)
@@ -76,11 +75,22 @@ export class SFTPPanelComponent {
         this.fileList = null
         this.filteredFileList = []
         try {
-            this.fileList = await this.sftp.readdir(this.path)
+            const files = await this.sftp.readdir(this.path)
+            if (generation !== this.navigationGeneration) {
+                return
+            }
+            this.fileList = files
         } catch (error) {
-            this.notifications.error(error.message)
+            if (generation !== this.navigationGeneration) {
+                return
+            }
+            this.notifications.error(error instanceof Error ? error.message : String(error))
             if (previousPath && fallbackOnError) {
-                this.navigate(previousPath, false)
+                await this.navigate(previousPath, false)
+            } else {
+                // Never leave the panel stuck on "Loading" when a directory cannot be read
+                this.fileList = []
+                this.updateFilteredList()
             }
             return
         }
@@ -331,12 +341,7 @@ export class SFTPPanelComponent {
     }
 
     async buildContextMenu (item: SFTPFile): Promise<MenuItemOptions[]> {
-        let items: MenuItemOptions[] = []
-        for (const section of await Promise.all(this.contextMenuProviders.map(x => x.getItems(item, this)))) {
-            items.push({ type: 'separator' })
-            items = items.concat(section)
-        }
-        return items.slice(1)
+        return this.commands.buildContextMenu([{ sftpItem: item, sftpPanel: this }], CommandLocation.SFTPItemMenu)
     }
 
     async showContextMenu (item: SFTPFile, event: MouseEvent): Promise<void> {
