@@ -190,6 +190,10 @@ msgstr ""
 msgid "Could not decrypt config"
 msgstr ""
 
+#: tabby-ssh/src/components/sshProfileSettings.component.ts:167
+msgid "Could not list the SSH agent keys"
+msgstr ""
+
 #: tabby-ssh/src/components/sshTab.component.ts:114
 msgid "Could not set up port forward on {host}"
 msgstr ""
@@ -496,6 +500,14 @@ msgstr ""
 msgid "Intelligent Ctrl-C (copy/abort)"
 msgstr ""
 
+#: tabby-ssh/src/components/sshProfileSettings.component.ts:143
+msgid "Invalid public key"
+msgstr ""
+
+#: tabby-ssh/src/session/ssh.ts:186
+msgid "Invalid selected SSH agent public key"
+msgstr ""
+
 #: tabby-terminal/src/hotkeys.ts:34
 msgid "Jump to next word"
 msgstr ""
@@ -630,6 +642,14 @@ msgstr ""
 
 #: tabby-core/src/utils.ts:60
 msgid "No color"
+msgstr ""
+
+#: tabby-ssh/src/session/ssh.ts:176
+msgid "No SSH agent is available for the selected public key"
+msgstr ""
+
+#: tabby-ssh/src/session/ssh.ts:197
+msgid "No SSH agent public key selected"
 msgstr ""
 
 #: tabby-terminal/src/components/streamProcessingSettings.component.ts:17
@@ -969,6 +989,10 @@ msgstr ""
 msgid "Select all"
 msgstr ""
 
+#: tabby-ssh/src/components/sshProfileSettings.component.ts:156
+msgid "Select an SSH agent public key"
+msgstr ""
+
 #: tabby-electron/src/services/platform.service.ts:325
 msgid "Select destination folder for {name}"
 msgstr ""
@@ -1137,6 +1161,14 @@ msgstr ""
 #: tabby-terminal/src/api/baseTerminalTab.component.ts:214
 #: tabby-terminal/src/settings.ts:43
 msgid "Terminal"
+msgstr ""
+
+#: tabby-ssh/src/session/ssh.ts:200
+msgid "The selected public key is not loaded in the SSH agent"
+msgstr ""
+
+#: tabby-ssh/src/components/sshProfileSettings.component.ts:153
+msgid "The SSH agent has no usable keys"
 msgstr ""
 
 #: tabby-core/src/services/config.service.ts:484

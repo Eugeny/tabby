@@ -44,3 +44,27 @@ export function updateAuthPlanAfterFailure<T> (
         allowedMethods: updatedAllowedMethods,
     }
 }
+
+export interface SelectedAgentKeyPlan {
+    /** Offer the selected key through the agent. */
+    trySelected: boolean
+    /** Then let the agent offer all of its keys. */
+    tryAllKeys: boolean
+    /** Refuse to connect instead. */
+    error?: 'no-selected-key'|'selected-key-not-held'
+}
+
+/**
+ * Decides how agent auth uses the key selected in the profile.
+ * `held` tells whether the agent holds that key, or is null when the agent could not be asked.
+ * In strict mode no other agent key is ever offered.
+ */
+export function planSelectedAgentKey (strict: boolean, hasSelectedKey: boolean, held: boolean|null): SelectedAgentKeyPlan {
+    if (strict && !hasSelectedKey) {
+        return { trySelected: false, tryAllKeys: false, error: 'no-selected-key' }
+    }
+    if (strict && held === false) {
+        return { trySelected: false, tryAllKeys: false, error: 'selected-key-not-held' }
+    }
+    return { trySelected: hasSelectedKey && held !== false, tryAllKeys: !strict }
+}
