@@ -34,6 +34,16 @@ test('returns live sessions and evicts sessions that become unusable', async () 
     assert.equal(await cache.getSession(profile), null)
 })
 
+test('does not reuse a session authenticated with a different selected agent key or policy', async () => {
+    const cache = create(), current = session()
+    current.profile = { ...profile, options: { ...profile.options, agentPublicKey: 'key-a', agentIdentitiesOnly: true } } as any
+    await cache.addSession(current)
+    assert.equal(await cache.getSession(current.profile), current)
+    assert.equal(await cache.getSession({ ...profile, options: { ...current.profile.options, agentPublicKey: 'key-b' } }), null)
+    assert.equal(await cache.getSession({ ...profile, options: { ...current.profile.options, agentIdentitiesOnly: false } }), null)
+    assert.equal(await cache.getSession(profile), null)
+})
+
 test('does not cache a session destroyed while its key is resolving', async () => {
     const cache = create(), current = session()
     const adding = cache.addSession(current)

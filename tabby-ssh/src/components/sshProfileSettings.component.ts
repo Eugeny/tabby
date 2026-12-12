@@ -4,12 +4,14 @@ import { Component, ViewChild } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { firstBy } from 'thenby'
 
-import { FileProvidersService, Platform, PlatformService, HostAppService, PromptModalComponent, PartialProfile, ProfilesService, ProfileSettingsComponent, FullyDefined, ProxifiedConfig, TranslateService } from 'tabby-core'
+import { FileProvidersService, Platform, PlatformService, HostAppService, PromptModalComponent, PartialProfile, ProfilesService, ProfileSettingsComponent, FullyDefined, ProxifiedConfig, TranslateService, SelectorService } from 'tabby-core'
 import { LoginScriptsSettingsComponent } from 'tabby-terminal'
 import { PasswordStorageService } from '../services/passwordStorage.service'
 import { ForwardedPortConfig, SSHAlgorithmType, SSHProfile } from '../api'
 import { supportedAlgorithms } from '../algorithms'
 import { SSHProfilesService } from '../profiles'
+import { SSHAgentService } from '../services/sshAgent.service'
+import * as russh from 'russh'
 
 /** @hidden */
 @Component({
@@ -19,6 +21,8 @@ export class SSHProfileSettingsComponent implements ProfileSettingsComponent<SSH
     Platform = Platform
     profile: ProxifiedConfig<FullyDefined<SSHProfile>>
     hasSavedPassword: boolean
+    loadingAgentKeys = false
+    agentKeyError: string|null = null
 
     connectionMode: 'direct'|'proxyCommand'|'jumpHost'|'socksProxy'|'httpProxy' = 'direct'
 
@@ -35,6 +39,8 @@ export class SSHProfileSettingsComponent implements ProfileSettingsComponent<SSH
         private fileProviders: FileProvidersService,
         private platform: PlatformService,
         private translate: TranslateService,
+        private agent: SSHAgentService,
+        private selector: SelectorService,
     ) { }
 
     async ngOnInit () {
@@ -125,6 +131,49 @@ export class SSHProfileSettingsComponent implements ProfileSettingsComponent<SSH
 
     removePrivateKey (path: string) {
         this.profile.options.privateKeys = this.profile.options.privateKeys.filter(x => x !== path)
+    }
+
+    get agentKeyFingerprint (): string {
+        if (!this.profile.options.agentPublicKey) {
+            return ''
+        }
+        try {
+            return russh.parsePublicKey(this.profile.options.agentPublicKey).fingerprint()
+        } catch {
+            return this.translate.instant(_('Invalid public key'))
+        }
+    }
+
+    async selectAgentKey (): Promise<void> {
+        this.loadingAgentKeys = true
+        this.agentKeyError = null
+        try {
+            const identities = await this.agent.listIdentities()
+            if (!identities.length) {
+                this.agentKeyError = this.translate.instant(_('The SSH agent has no usable keys'))
+                return
+            }
+            const identity = await this.selector.show(this.translate.instant(_('Select an SSH agent public key')), identities.map(key => ({
+                name: key.comment || key.type,
+                description: `${key.type} · ${key.fingerprint}`,
+                icon: 'fas fa-key',
+                result: key,
+            }))).catch(() => null)
+            if (identity) {
+                // Store only the public key: comments are not unique
+                this.profile.options.agentPublicKey = identity.publicKey
+            }
+        } catch {
+            this.agentKeyError = this.translate.instant(_('Could not list the SSH agent keys'))
+        } finally {
+            this.loadingAgentKeys = false
+        }
+    }
+
+    clearAgentKey (): void {
+        this.profile.options.agentPublicKey = null
+        this.profile.options.agentIdentitiesOnly = false
+        this.agentKeyError = null
     }
 
     save () {

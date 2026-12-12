@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { selectNextAuthMethod, updateAuthPlanAfterFailure } from '../src/session/authMethodSelection.ts'
+import { planSelectedAgentKey, selectNextAuthMethod, updateAuthPlanAfterFailure } from '../src/session/authMethodSelection.ts'
 
 interface Method {
     type: 'keyboard-interactive'|'password'|'publickey'
@@ -104,4 +104,21 @@ test('tries everything when the server advertises no methods at all', () => {
     )
 
     assert.equal(method?.type, 'publickey')
+})
+
+test('strict mode offers only the selected agent key', () => {
+    assert.deepEqual(planSelectedAgentKey(true, true, true), { trySelected: true, tryAllKeys: false })
+    assert.deepEqual(planSelectedAgentKey(true, true, null), { trySelected: true, tryAllKeys: false })
+})
+
+test('strict mode refuses to connect without a usable selected key', () => {
+    assert.equal(planSelectedAgentKey(true, false, null).error, 'no-selected-key')
+    assert.equal(planSelectedAgentKey(true, true, false).error, 'selected-key-not-held')
+    assert.equal(planSelectedAgentKey(true, true, false).tryAllKeys, false)
+})
+
+test('without strict mode the selected key goes first, then all agent keys', () => {
+    assert.deepEqual(planSelectedAgentKey(false, true, true), { trySelected: true, tryAllKeys: true })
+    assert.deepEqual(planSelectedAgentKey(false, true, false), { trySelected: false, tryAllKeys: true })
+    assert.deepEqual(planSelectedAgentKey(false, false, null), { trySelected: false, tryAllKeys: true })
 })

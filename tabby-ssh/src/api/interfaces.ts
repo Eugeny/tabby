@@ -20,6 +20,8 @@ export interface SSHProfileOptions extends LoginScriptsOptions {
     auth: null|'password'|'publicKey'|'agent'|'keyboardInteractive'
     password: string
     privateKeys: string[]
+    agentPublicKey?: string | null
+    agentIdentitiesOnly?: boolean
     keepaliveInterval: number
     keepaliveCountMax: number
     readyTimeout: number | null

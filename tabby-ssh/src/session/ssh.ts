@@ -1,4 +1,3 @@
-import * as fs from 'mz/fs'
 import * as crypto from 'crypto'
 import colors from 'ansi-colors'
 import stripAnsi from 'strip-ansi'
@@ -6,7 +5,7 @@ import * as shellQuote from 'shell-quote'
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import { Injector } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { ConfigService, FileProvidersService, NotificationsService, PromptModalComponent, LogService, Logger, TranslateService, Platform, HostAppService } from 'tabby-core'
+import { ConfigService, FileProvidersService, NotificationsService, PromptModalComponent, LogService, Logger, TranslateService } from 'tabby-core'
 import { Socket } from 'net'
 import { Subject, Observable } from 'rxjs'
 import { HostKeyPromptModalComponent } from '../components/hostKeyPromptModal.component'
@@ -19,10 +18,9 @@ import { X11Socket } from './x11'
 import { supportedAlgorithms } from '../algorithms'
 import { requestShellPTY, SSHShellChannelOptions } from './shellChannel'
 import * as russh from 'russh'
-import { selectNextAuthMethod, updateAuthPlanAfterFailure } from './authMethodSelection'
+import { planSelectedAgentKey, selectNextAuthMethod, updateAuthPlanAfterFailure } from './authMethodSelection'
 import { bridgeSocketToChannel } from './socketChannel'
-
-const WINDOWS_OPENSSH_AGENT_PIPE = '\\\\.\\pipe\\openssh-ssh-agent'
+import { SSHAgentService } from '../services/sshAgent.service'
 
 export interface Prompt {
     prompt: string
@@ -122,7 +120,7 @@ export class SSHSession {
 
     private passwordStorage: PasswordStorageService
     private ngbModal: NgbModal
-    private hostApp: HostAppService
+    private agentService: SSHAgentService
     private notifications: NotificationsService
     private fileProviders: FileProvidersService
     private config: ConfigService
@@ -144,7 +142,7 @@ export class SSHSession {
 
         this.passwordStorage = injector.get(PasswordStorageService)
         this.ngbModal = injector.get(NgbModal)
-        this.hostApp = injector.get(HostAppService)
+        this.agentService = injector.get(SSHAgentService)
         this.notifications = injector.get(NotificationsService)
         this.fileProviders = injector.get(FileProvidersService)
         this.config = injector.get(ConfigService)
@@ -170,13 +168,49 @@ export class SSHSession {
     async init (): Promise<void> {
         this.allAuthMethods = [{ type: 'none' }]
         if (!this.profile.options.auth || this.profile.options.auth === 'agent') {
+            const strict = this.profile.options.auth === 'agent' && !!this.profile.options.agentIdentitiesOnly
             const spec = await this.getAgentConnectionSpec()
             if (!spec) {
                 // getAgentConnectionSpec() already emitted a detailed reason.
+                if (strict) {
+                    throw new Error(this.translate.instant(_('No SSH agent is available for the selected public key')))
+                }
             } else {
-                // If user configured specific private keys, try to load their corresponding
-                // .pub files and use them first for agent-identity authentication
-                if (this.profile.options.privateKeys.length) {
+                const selectedKey = this.profile.options.auth === 'agent' ? this.profile.options.agentPublicKey : null
+                let selectedIdentity: russh.SshPublicKey|null = null
+                if (selectedKey) {
+                    try {
+                        selectedIdentity = russh.parsePublicKey(selectedKey)
+                    } catch {
+                        if (strict) {
+                            throw new Error(this.translate.instant(_('Invalid selected SSH agent public key')))
+                        }
+                        this.emitServiceMessage(colors.bgYellow.yellow.black(' ! ') + ' Invalid selected SSH agent public key, ignoring it')
+                    }
+                }
+
+                // Like OpenSSH, don't ask the agent to sign with a key it doesn't hold:
+                // the failure breaks the remaining auth attempts.
+                const held = selectedIdentity ? await this.agentService.holdsKey(spec, selectedKey!) : null
+                const plan = planSelectedAgentKey(strict, !!selectedIdentity, held)
+                if (plan.error === 'no-selected-key') {
+                    throw new Error(this.translate.instant(_('No SSH agent public key selected')))
+                }
+                if (plan.error === 'selected-key-not-held') {
+                    throw new Error(this.translate.instant(_('The selected public key is not loaded in the SSH agent')))
+                }
+
+                if (plan.trySelected) {
+                    this.allAuthMethods.push({
+                        type: 'agent',
+                        ...spec,
+                        publicKey: selectedIdentity!,
+                    })
+                } else if (selectedIdentity) {
+                    this.emitServiceMessage(colors.bgYellow.yellow.black(' ! ') + ' The selected public key is not loaded in the SSH agent, skipping it')
+                } else if (!selectedKey && this.profile.options.privateKeys.length) {
+                    // If user configured specific private keys, try to load their corresponding
+                    // .pub files and use them first for agent-identity authentication
                     for (let pk of this.profile.options.privateKeys) {
                         pk = pk.replace('%h', this.profile.options.host)
                         pk = pk.replace('%r', this.profile.options.user)
@@ -206,11 +240,13 @@ export class SSHSession {
                     }
                 }
 
-                // Always add fallback agent auth that tries all keys
-                this.allAuthMethods.push({
-                    type: 'agent',
-                    ...spec,
-                })
+                if (plan.tryAllKeys) {
+                    // Add fallback agent auth that tries all keys
+                    this.allAuthMethods.push({
+                        type: 'agent',
+                        ...spec,
+                    })
+                }
             }
         }
 
@@ -302,72 +338,8 @@ export class SSHSession {
         }
     }
 
-    private async getAgentConnectionSpec (): Promise<russh.AgentConnectionSpec|null> {
-        if (this.hostApp.platform === Platform.Windows) {
-            if (this.config.store.ssh.agentType === 'auto') {
-                let pipeExists = false
-                try {
-                    await fs.stat(WINDOWS_OPENSSH_AGENT_PIPE)
-                    pipeExists = true
-                } catch (e) {
-                    if (e.code === 'EBUSY') {
-                        pipeExists = true
-                    }
-                }
-
-                if (pipeExists) {
-                    return {
-                        kind: 'named-pipe',
-                        path: WINDOWS_OPENSSH_AGENT_PIPE,
-                    }
-                } else if (russh.isPageantRunning()) {
-                    return {
-                        kind: 'pageant',
-                    }
-                } else {
-                    this.emitServiceMessage(colors.bgYellow.yellow.black(' ! ') + ` Agent auth selected, but no running Agent process is found`)
-                }
-            } else if (this.config.store.ssh.agentType === 'pageant') {
-                return {
-                    kind: 'pageant',
-                }
-            } else {
-                return {
-                    kind: 'named-pipe',
-                    path: this.config.store.ssh.agentPath || WINDOWS_OPENSSH_AGENT_PIPE,
-                }
-            }
-        } else {
-            const configuredPath = (this.config.store.ssh.agentPath ?? '').trim()
-            const envPath = (process.env.SSH_AUTH_SOCK ?? '').trim()
-            const agentSocketPath = configuredPath || envPath
-
-            if (!agentSocketPath) {
-                this.emitServiceMessage(colors.bgYellow.yellow.black(' ! ') + ' Agent auth selected, but SSH_AUTH_SOCK is not set')
-                return null
-            }
-
-            // Skip filesystem checks for abstract namespace sockets.
-            if (!agentSocketPath.startsWith('@')) {
-                try {
-                    const stat = await fs.stat(agentSocketPath)
-                    if (!stat.isSocket()) {
-                        this.emitServiceMessage(colors.bgYellow.yellow.black(' ! ') + ` Agent socket path is not a Unix socket: ${agentSocketPath}`)
-                        return null
-                    }
-                } catch (e) {
-                    // eslint-disable-next-line @typescript-eslint/no-base-to-string
-                    this.emitServiceMessage(colors.bgYellow.yellow.black(' ! ') + ` Could not access agent socket ${agentSocketPath}: ${e}`)
-                    return null
-                }
-            }
-
-            return {
-                kind: 'unix-socket',
-                path: agentSocketPath,
-            }
-        }
-        return null
+    private getAgentConnectionSpec (): Promise<russh.AgentConnectionSpec|null> {
+        return this.agentService.getConnectionSpec(message => this.emitServiceMessage(colors.bgYellow.yellow.black(' ! ') + message))
     }
 
     async openSFTP (): Promise<SFTPSession> {

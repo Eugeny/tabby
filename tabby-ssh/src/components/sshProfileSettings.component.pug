@@ -181,6 +181,25 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     i.fas.fa-trash-alt
                     span(translate) Forget
 
+            .mb-3(*ngIf='profile.options.auth === "agent"')
+                label(translate) Public key
+                .list-group.mb-2
+                    .list-group-item.d-flex.align-items-center.p-1.ps-3(*ngIf='profile.options.agentPublicKey')
+                        i.fas.fa-key
+                        .no-wrap.me-auto {{agentKeyFingerprint}}
+                        button.btn.btn-link((click)='clearAgentKey()')
+                            i.fas.fa-trash
+                button.btn.btn-secondary((click)='selectAgentKey()', [disabled]='loadingAgentKeys')
+                    i.fas.fa-key
+                    span(translate) Choose from agent
+                .text-danger.mt-2(*ngIf='agentKeyError') {{agentKeyError}}
+
+            .form-line(*ngIf='profile.options.auth === "agent" && profile.options.agentPublicKey')
+                .header
+                    .title(translate) Use only this key
+                    .description(translate) Never try the other agent keys, for servers that limit authentication attempts
+                toggle([(ngModel)]='profile.options.agentIdentitiesOnly')
+
             .mb-3(*ngIf='!profile.options.auth || profile.options.auth === "publicKey"')
                 label(translate) Private keys
                 .list-group.mb-2
