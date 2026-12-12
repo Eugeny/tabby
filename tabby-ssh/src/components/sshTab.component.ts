@@ -30,6 +30,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     sftpPath = '/'
     enableToolbar = true
     activeKIPrompt: KeyboardInteractivePrompt|null = null
+    private reusedSession = false
 
     constructor (
         injector: Injector,
@@ -102,7 +103,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                     })
                 } catch (err) {
                     // A failure on a reused connection is retried on a fresh one first
-                    if (!multiplex) {
+                    if (!multiplex || !this.reusedSession) {
                         this.notifications.error(
                             this.translate.instant(_('Could not set up port forward on {host}'), { host: jumpConnection.name }),
                             err.toString(),
@@ -111,6 +112,8 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                     throw err
                 }
             }
+        } else {
+            this.reusedSession = true
         }
 
         this.attachSessionHandler(session.serviceMessage$, msg => {
@@ -156,6 +159,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     }
 
     private async initializeSessionMaybeMultiplex (multiplex = true): Promise<void> {
+        this.reusedSession = false
         this.sshSession = await this.setupOneSession(this.injector, this.profile, multiplex)
         const session = new SSHShellSession(this.injector, this.sshSession, this.profile)
 
@@ -175,15 +179,25 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         await super.initializeSession()
         try {
             await this.initializeSessionMaybeMultiplex(true)
-        } catch {
-            try {
-                await this.initializeSessionMaybeMultiplex(false)
-            } catch (e) {
-                console.error('SSH session initialization failed', e)
-                this.write(colors.black.bgRed(' X ') + ' ' + colors.red(e.message) + '\r\n')
+        } catch (e) {
+            // Only a reused connection can be the cause (stale, MaxSessions), so only then
+            // retry on a fresh one. Otherwise the retry would just repeat the same failure,
+            // and count twice against the server's MaxAuthTries for an auth failure.
+            if (!this.reusedSession) {
+                this.showInitializationError(e)
                 return
             }
+            try {
+                await this.initializeSessionMaybeMultiplex(false)
+            } catch (retryError) {
+                this.showInitializationError(retryError)
+            }
         }
+    }
+
+    private showInitializationError (e: any): void {
+        console.error('SSH session initialization failed', e)
+        this.write(colors.black.bgRed(' X ') + ' ' + colors.red(e.message) + '\r\n')
     }
 
     async getRecoveryToken (options?: GetRecoveryTokenOptions): Promise<RecoveryToken> {
