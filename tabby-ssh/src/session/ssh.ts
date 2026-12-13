@@ -131,6 +131,7 @@ export class SSHSession {
     private privateKeyImporters: AutoPrivateKeyLocator[]
     private previouslyDisconnected = false
     private destroyed = false
+    private inKeyboardInteractiveAuth = false
 
     get isReusable (): boolean {
         return this.open && !this.destroyed && !this.previouslyDisconnected && this.ssh instanceof russh.AuthenticatedSSHClient
@@ -675,6 +676,7 @@ export class SSHSession {
         try {
             return await this._handleAuth()
         } finally {
+            this.inKeyboardInteractiveAuth = false
             subscription.unsubscribe()
         }
     }
@@ -724,6 +726,7 @@ export class SSHSession {
             }
 
             remainingMethods = remainingMethods.filter(x => x !== method)
+            this.inKeyboardInteractiveAuth = method.type === 'keyboard-interactive'
 
             if (method.type === 'saved-password') {
                 this.emitServiceMessage(this.translate.instant('Using saved password'))
@@ -808,11 +811,17 @@ export class SSHSession {
 
                         this.emitKeyboardInteractivePrompt(prompt)
 
+                        // Nobody answers once the session is destroyed. `complete` also fires if it already is.
+                        const destroySubscription = this.willDestroy$.subscribe({ complete: () => prompt.reject() })
                         try {
                             // eslint-disable-next-line @typescript-eslint/await-thenable
                             responses = await prompt.promise
                         } catch {
+                            // russh ignores anything else, a disconnect included, until the request has an answer
+                            await this.ssh.continueKeyboardInteractiveAuthentication([]).catch(() => null)
                             break // this loop
+                        } finally {
+                            destroySubscription.unsubscribe()
                         }
                     }
 
@@ -912,9 +921,10 @@ export class SSHSession {
         this.willDestroy.next()
         this.willDestroy.complete()
         this.serviceMessage.complete()
-        // `ssh` is only assigned once start() has connected
+        this.keyboardInteractivePrompt.complete()
+        // `ssh` is only assigned once start() has connected. During keyboard-interactive auth start() disconnects it.
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-        if (!this.previouslyDisconnected && this.ssh) {
+        if (!this.previouslyDisconnected && !this.inKeyboardInteractiveAuth && this.ssh) {
             try {
                 await this.ssh.disconnect()
             } catch (error) {

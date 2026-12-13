@@ -31,7 +31,7 @@ const loadSession = compile('../src/session/ssh.ts')
 const loadMultiplexer = compile('../src/services/sshMultiplexer.service.ts')
 
 function create (options: Record<string, any> = {}) {
-    const connection = { closed: false, disconnect$: new Subject() }
+    const connection = { closed: false, answers: [] as string[], disconnect$: new Subject() }
 
     // What start() has set off so far. A test can hold it up at one of these steps.
     const steps: string[] = []
@@ -51,6 +51,7 @@ function create (options: Record<string, any> = {}) {
 
     // russh runs one request at a time, a disconnect included
     let lastRequest = Promise.resolve()
+    let awaitingAnswer = false
     const request = (run: () => any) => {
         const result = lastRequest.then(run)
         lastRequest = result.catch(() => null)
@@ -64,7 +65,8 @@ function create (options: Record<string, any> = {}) {
         disconnect (): Promise<void> {
             this.usable = false
             return request(() => {
-                if (!connection.closed) {
+                // russh drops a disconnect that arrives while it waits for a keyboard-interactive answer
+                if (!awaitingAnswer && !connection.closed) {
                     connection.closed = true
                     connection.disconnect$.next()
                 }
@@ -91,7 +93,7 @@ function create (options: Record<string, any> = {}) {
 
         async authenticateNone () {
             this.assertUsable()
-            return { remainingMethods: ['password'] }
+            return { remainingMethods: ['password', 'keyboard-interactive'] }
         }
 
         async authenticateWithPassword (_username: string, password: string) {
@@ -99,6 +101,24 @@ function create (options: Record<string, any> = {}) {
             return request(async () => {
                 await at('send the password')
                 return password === 'right' ? new AuthenticatedSSHClient() : { remainingMethods: [] }
+            })
+        }
+
+        async startKeyboardInteractiveAuthentication () {
+            this.assertUsable()
+            return request(async () => {
+                await at('ask for prompts')
+                awaitingAnswer = true
+                return { state: 'infoRequest', name: '', instructions: '', prompts: () => [{ prompt: 'Password: ', echo: false }] }
+            })
+        }
+
+        async continueKeyboardInteractiveAuthentication (answers: string[]) {
+            this.assertUsable()
+            return request(() => {
+                awaitingAnswer = false
+                connection.answers.push(...answers)
+                return answers[0] === 'right' ? new AuthenticatedSSHClient() : { state: 'failure', remainingMethods: [] }
             })
         }
 
@@ -148,6 +168,7 @@ function create (options: Record<string, any> = {}) {
         algorithms: new Proxy({}, { get: () => [] }), forwardedPorts: [{ type: 'Local' }], ...options,
     } }
     const session = new SSHSession({ get: (name: string, fallback?: any) => (services as any)[name] ?? fallback }, profile)
+    session.keyboardInteractivePrompt$.subscribe(() => at('show a keyboard-interactive prompt'))
     return { session, profile, connection, steps, holdAt }
 }
 
@@ -173,6 +194,8 @@ for (const [step, options] of [
     ['send the password', { password: 'right' }],
     ['send the password', { password: 'wrong' }],
     ['open PromptModalComponent', {}],
+    ['ask for prompts', { auth: 'keyboardInteractive', password: 'saved' }],
+    ['show a keyboard-interactive prompt', { auth: 'keyboardInteractive', password: 'saved' }],
 ] as [string, Record<string, any>][]) {
     test(`goes no further when destroyed at this step: ${step} ${JSON.stringify(options)}`, { timeout: 5000 }, async () => {
         const { session, connection, steps, holdAt } = create(options)
@@ -187,6 +210,7 @@ for (const [step, options] of [
         await setImmediate()
         assert.equal(session.open, false)
         assert.equal(connection.closed, steps.includes('connect'))
+        assert.deepEqual(connection.answers, [])
         // A connection that was being made can still complete, but nothing may come of it
         assert.deepEqual(steps.filter(x => x !== 'connect'), stepsBefore.filter(x => x !== 'connect'))
     })
@@ -204,6 +228,18 @@ test('reports a server that hangs up on a login attempt as a rejection', async (
     await started
     assert.equal(steps.at(-1), 'delete the password')
     assert.equal(session.open, false)
+})
+
+test('disconnects when destroyed after a keyboard-interactive login', async () => {
+    const { session, connection } = create({ auth: 'keyboardInteractive' })
+    session.keyboardInteractivePrompt$.subscribe((prompt: any) => {
+        prompt.responses[0] = 'right'
+        prompt.respond()
+    })
+    await session.start()
+    assert.equal(session.open, true)
+    await session.destroy()
+    assert.equal(connection.closed, true)
 })
 
 test('fails at once when started after destroy()', async () => {
