@@ -29,6 +29,7 @@ function compile (path: string): (imports: Record<string, any>) => any {
 
 const loadSession = compile('../src/session/ssh.ts')
 const loadMultiplexer = compile('../src/services/sshMultiplexer.service.ts')
+const loadTab = compile('../src/components/sshTab.component.ts')
 
 function create (options: Record<string, any> = {}) {
     const connection = { closed: false, answers: [] as string[], disconnect$: new Subject() }
@@ -283,4 +284,77 @@ test('the multiplexer does not keep a destroyed session', async () => {
     connected.session.open = true
     await multiplexer.addSession(connected.session)
     assert.equal(await multiplexer.getSession(connected.profile), null)
+})
+
+function createTab (session: any, profile: any) {
+    const destroyed = new Subject()
+    const sessions: any[] = []
+    const { SSHTabComponent } = loadTab({
+        '@angular/core': { Component: () => (value: any) => value, HostListener: () => () => null },
+        '@biesbjerg/ngx-translate-extract-marker': { marker: (x: string) => x },
+        '@ng-bootstrap/ng-bootstrap': names,
+        russh: names,
+        'tabby-core': names,
+        'tabby-terminal': {
+            BaseTerminalTabComponent: { template: '', styles: [], animations: [] },
+            ConnectableTerminalTabComponent: class {
+                destroyed$ = destroyed
+                sessionChanged$ = new Subject()
+                frontend: any = {}
+                profile = profile
+                translate = { instant: (x: string) => x }
+                attachSessionHandler = () => null
+                write = () => null
+                startSpinner = () => null
+                stopSpinner = () => null
+                async initializeSession () { }
+            },
+        },
+        '../session/ssh': { SSHSession: class {
+            constructor () {
+                sessions.push(session)
+                return session
+            }
+        } },
+        './sshTab.component.pug': '',
+        './sshTab.component.scss': '',
+    })
+    const tab = new SSHTabComponent({}, {}, {}, {}, { getSession: async () => null, addSession: async () => null })
+    const close = () => {
+        tab.frontend = undefined
+        destroyed.next()
+        destroyed.complete()
+    }
+    return { tab, sessions, close }
+}
+
+test('closing a tab destroys the session it is still connecting, and does not try again', async () => {
+    const { session, profile, connection, holdAt } = create({ password: 'right' })
+    const { tab, sessions, close } = createTab(session, profile)
+    const hold = holdAt('connect')
+    const initialized = tab.initializeSession()
+    await hold.reached
+    close()
+    hold.resume()
+    await initialized
+    await setImmediate()
+    assert.equal(connection.closed, true)
+    assert.equal(sessions.length, 1)
+})
+
+test('a tab that is closed before its session starts never connects', async () => {
+    const { session, profile, steps } = create({ password: 'right' })
+    const { tab, close } = createTab(session, profile)
+    const initialized = tab.initializeSession()
+    close()
+    await initialized
+    assert.deepEqual(steps, [])
+})
+
+test('closing a tab leaves a connected session to the tabs that share it', async () => {
+    const { session, profile } = create({ password: 'right' })
+    const { tab, close } = createTab(session, profile)
+    await tab.setupOneSession({}, profile)
+    close()
+    assert.equal(session.open, true)
 })
