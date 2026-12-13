@@ -330,7 +330,7 @@ async function convertToSSHProfiles (config: SSHConfig): Promise<PartialProfile<
         // names
         // If this is a genuine entry rather than a Comment...
         // ... and there is a 'Host' Parameter
-        if (entry.type === LineType.DIRECTIVE && entry.param === 'Host') {
+        if (entry.type === LineType.DIRECTIVE && entry.param.toLowerCase() === 'host') {
 
             // for each Name in this entry
             const hostList: string[] = []
