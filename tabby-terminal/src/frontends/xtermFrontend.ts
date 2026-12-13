@@ -987,6 +987,8 @@ export class XTermFrontend extends Frontend {
         addon.onContextLoss(() => this.onWebGLContextLoss())
         this.xterm.loadAddon(addon)
         this.webGLAddon = addon
+        // A new tab is reactivated before it is attached, which leaves this set
+        this.pendingRendererRecovery = false
     }
 
     /**

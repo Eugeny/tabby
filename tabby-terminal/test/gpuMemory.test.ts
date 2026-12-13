@@ -184,6 +184,21 @@ describe('XTermFrontend GPU memory', () => {
         assert.ok(events.redraws > 0)
     })
 
+    it('a tab releases its renderer the first time it is hidden', () => {
+        const { frontend } = createFrontend()
+        const element = frontend.element
+        // A new tab is reactivated before attach() has opened its terminal
+        Object.assign(frontend, { webGLAddon: undefined, element: undefined, opened: false })
+        frontend.reactivate()
+        Object.assign(frontend, { element, opened: true })
+        frontend.attachWebGLAddon()
+        assert.ok(frontend.webGLAddon)
+        frontend.deactivate()
+        assert.equal(frontend.webGLAddon, undefined)
+        frontend.reactivate()
+        assert.ok(frontend.webGLAddon, 'renderer must return when the tab is shown')
+    })
+
     it('closing a terminal explicitly releases its WebGL context and canvas backing store', () => {
         const { frontend, events, rendererCanvas } = createFrontend()
         frontend.element = undefined
