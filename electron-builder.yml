@@ -63,6 +63,8 @@ mac:
   icon: "./build/mac/icon.icns"
   artifactName: tabby-${version}-macos-${env.ARCH}.${ext}
   hardenedRuntime: true
+  # Only sign real Mach-O files once each; see scripts/mac-sign.cjs
+  sign: ./scripts/mac-sign.cjs
   entitlements: "./build/mac/entitlements.plist"
   entitlementsInherit: "./build/mac/entitlements.plist"
   extendInfo:
