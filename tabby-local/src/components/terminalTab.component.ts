@@ -101,7 +101,7 @@ export class TerminalTabComponent extends BaseTerminalTabComponent<LocalProfile>
         }
     }
 
-    async canClose (): Promise<boolean> {
+    async canClose (): Promise<boolean|'confirmed'> {
         const children = await this.session?.getChildProcesses()
         if (!children?.length) {
             return true
@@ -120,7 +120,7 @@ export class TerminalTabComponent extends BaseTerminalTabComponent<LocalProfile>
                 defaultId: 0,
                 cancelId: 1,
             },
-        )).response === 0
+        )).response === 0 && 'confirmed'
     }
 
     ngOnDestroy (): void {

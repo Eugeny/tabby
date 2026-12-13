@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
-import { Component, Input, HostBinding, HostListener, NgZone } from '@angular/core'
+import { Component, ElementRef, Input, HostBinding, HostListener, NgZone, ViewChild } from '@angular/core'
 import { auditTime } from 'rxjs'
 
 import { BaseTabComponent, TabProgress } from './baseTab.component'
@@ -15,6 +15,9 @@ import { CommandContext, CommandLocation } from '../api/commands'
 
 import { BaseComponent } from './base.component'
 
+/** The close button that the current click or double click started on, which may have been hidden */
+let pressedCloseButton: { tab: BaseTabComponent, hidden: boolean }|null = null
+
 /** @hidden */
 @Component({
     selector: 'tab-header',
@@ -26,6 +29,7 @@ export class TabHeaderComponent extends BaseComponent {
     @Input() @HostBinding('class.active') active: boolean
     @Input() tab: BaseTabComponent
     @Input() progress: TabProgress
+    @ViewChild('closeButton') closeButton?: ElementRef<HTMLElement>
     Platform = Platform
 
     constructor (
@@ -85,12 +89,36 @@ export class TabHeaderComponent extends BaseComponent {
         return `color-mix(in srgb, ${this.tab.color} 20%, var(--body-bg))`
     }
 
+    /** The hidden button keeps its place, so that nothing moves under the cursor once the tab is selected */
+    get isCloseButtonHidden (): boolean {
+        return !this.active && this.config.store.terminal.hideCloseButtonOnInactiveTabs
+    }
+
+    onCloseButtonClick ($event: MouseEvent): void {
+        // The first click of a double click may have selected the tab and revealed the button
+        if ($event.detail > 1 && this.config.store.terminal.hideCloseButtonOnInactiveTabs) {
+            return
+        }
+        this.app.closeTab(this.tab, true)
+    }
+
     @HostListener('dblclick', ['$event']) onDoubleClick ($event: MouseEvent): void {
-        this.app.renameTab(this.tab)
         $event.stopPropagation()
+        const { hideCloseButtonOnInactiveTabs, doubleClickClosesInactiveTabs } = this.config.store.terminal
+        if (pressedCloseButton && hideCloseButtonOnInactiveTabs && doubleClickClosesInactiveTabs) {
+            // If the button was visible, the first click has closed its tab, and this may be the next one
+            if (pressedCloseButton.hidden && pressedCloseButton.tab === this.tab) {
+                this.app.closeTab(this.tab, true)
+            }
+            return
+        }
+        this.app.renameTab(this.tab)
     }
 
     @HostListener('mousedown', ['$event']) async onMouseDown ($event: MouseEvent) {
+        if ($event.detail === 1) {
+            pressedCloseButton = this.isOnCloseButton($event) ? { tab: this.tab, hidden: this.isCloseButtonHidden } : null
+        }
         if ($event.which === 2) {
             $event.preventDefault()
         }
@@ -105,5 +133,11 @@ export class TabHeaderComponent extends BaseComponent {
     @HostListener('contextmenu', ['$event']) async onContextMenu ($event: MouseEvent) {
         $event.preventDefault()
         this.platform.popupContextMenu(await this.buildContextMenu(), $event)
+    }
+
+    /** A hidden button gets no events of its own */
+    private isOnCloseButton ($event: MouseEvent): boolean {
+        const box = this.closeButton?.nativeElement.getBoundingClientRect()
+        return !!box && $event.clientX >= box.left && $event.clientX < box.right && $event.clientY >= box.top && $event.clientY < box.bottom
     }
 }

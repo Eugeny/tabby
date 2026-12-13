@@ -224,9 +224,10 @@ export abstract class BaseTabComponent extends BaseComponent {
     }
 
     /**
-     * Return false to prevent the tab from being closed
+     * Return false to prevent the tab from being closed, or `'confirmed'` if the user
+     * has agreed to close it, so that they are not asked a second time
      */
-    async canClose (): Promise<boolean> {
+    async canClose (): Promise<boolean|'confirmed'> {
         return true
     }
 
