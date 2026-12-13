@@ -1,5 +1,6 @@
 import { Injectable, Inject } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
+import { TranslateService } from '@ngx-translate/core'
 import { Observable, Subject, BehaviorSubject, AsyncSubject, takeUntil, debounceTime } from 'rxjs'
 
 import { BaseTabComponent } from '../components/baseTab.component'
@@ -10,6 +11,7 @@ import { RecoveryToken } from '../api/tabRecovery'
 import { BootstrapData, BOOTSTRAP_DATA } from '../api/mainProcess'
 import { HostWindowService } from '../api/hostWindow'
 import { HostAppService } from '../api/hostApp'
+import { PlatformService } from '../api/platform'
 
 import { ConfigService } from './config.service'
 import { TabRecoveryService } from './tabRecovery.service'
@@ -64,6 +66,8 @@ export class AppService {
     private mruTraversing = false
     /** Set to true inside nextMRUTab/previousMRUTab so selectTab() skips the MRU update */
     private skipMRUUpdate = false
+    /** Tabs that are being closed, including those waiting for the user to confirm it */
+    private closingTabs = new Set<BaseTabComponent>()
 
     private activeTabChange = new Subject<BaseTabComponent|null>()
     private tabsChanged = new Subject<void>()
@@ -95,6 +99,8 @@ export class AppService {
         private tabsService: TabsService,
         private selector: SelectorService,
         private ngbModal: NgbModal,
+        private platform: PlatformService,
+        private translate: TranslateService,
         @Inject(BOOTSTRAP_DATA) private bootstrapData: BootstrapData,
     ) {
         this.tabsChanged$.subscribe(() => {
@@ -492,22 +498,85 @@ export class AppService {
         this.tabsChanged.next()
     }
 
-    async closeTab (tab: BaseTabComponent, checkCanClose?: boolean, ignorePinned = false): Promise<void> {
+    /**
+     * @param checkCanClose  Allow the tab and the user to prevent it from being closed
+     * @param confirmed  The user has already agreed to close the tab
+     */
+    async closeTab (tab: BaseTabComponent, checkCanClose?: boolean, ignorePinned = false, confirmed = false): Promise<void> {
         if (!this.tabs.includes(tab)) {
             return
         }
         if (tab.effectivelyPinned && !ignorePinned) {
             return
         }
-        if (checkCanClose && !await tab.canClose()) {
+        // A double click on the close button must not ask twice
+        if (checkCanClose && this.config.store.appearance.confirmTabClose && this.closingTabs.has(tab)) {
             return
         }
-        const token = await this.tabRecovery.getFullRecoveryToken(tab, { includeState: true })
-        if (token) {
-            this.closedTabsStack.push(token)
-            this.closedTabsStack = this.closedTabsStack.slice(-5)
+        this.closingTabs.add(tab)
+        try {
+            if (checkCanClose && !await this.canCloseTab(tab, confirmed)) {
+                return
+            }
+            const token = await this.tabRecovery.getFullRecoveryToken(tab, { includeState: true })
+            if (token) {
+                this.closedTabsStack.push(token)
+                this.closedTabsStack = this.closedTabsStack.slice(-5)
+            }
+            tab.destroy()
+        } finally {
+            this.closingTabs.delete(tab)
         }
-        tab.destroy()
+    }
+
+    /**
+     * Closes several tabs. If closing a tab has to be confirmed, asks once for all of them
+     */
+    async closeTabs (tabs: BaseTabComponent[]): Promise<void> {
+        tabs = tabs.filter(x => !x.effectivelyPinned)
+        const askOnce = tabs.length > 1 && this.config.store.appearance.confirmTabClose
+        if (askOnce && !await this.askToClose(this.translate.instant('Close {count} tabs?', { count: tabs.length }))) {
+            return
+        }
+        for (const tab of tabs) {
+            this.closeTab(tab, true, false, askOnce)
+        }
+    }
+
+    /**
+     * Closes a pane. Closing the last pane closes its tab, which may have to be confirmed
+     */
+    async closePane (pane: BaseTabComponent): Promise<void> {
+        const parent = this.getParentTab(pane)
+        const closing = parent?.getAllTabs().length === 1 ? parent : pane
+        if (this.tabs.includes(closing) && this.config.store.appearance.confirmTabClose) {
+            await this.closeTab(closing, true)
+        } else {
+            pane.destroy()
+        }
+    }
+
+    private async canCloseTab (tab: BaseTabComponent, confirmed: boolean): Promise<boolean> {
+        const canClose = await tab.canClose()
+        if (canClose !== true || confirmed || !this.config.store.appearance.confirmTabClose) {
+            return !!canClose
+        }
+        const agreed = await this.askToClose(this.translate.instant('Close "{name}"?', { name: tab.displayTitle }))
+        // The tab may have closed itself while the question was open
+        return agreed && this.tabs.includes(tab)
+    }
+
+    private async askToClose (message: string): Promise<boolean> {
+        return (await this.platform.showMessageBox({
+            type: 'warning',
+            message,
+            buttons: [
+                this.translate.instant('Close'),
+                this.translate.instant('Cancel'),
+            ],
+            defaultId: 0,
+            cancelId: 1,
+        })).response === 0
     }
 
     async duplicateTab (tab: BaseTabComponent): Promise<BaseTabComponent|null> {

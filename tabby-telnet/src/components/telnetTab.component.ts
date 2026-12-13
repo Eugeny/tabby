@@ -65,7 +65,7 @@ export class TelnetTabComponent extends ConnectableTerminalTabComponent<TelnetPr
         }
     }
 
-    async canClose (): Promise<boolean> {
+    async canClose (): Promise<boolean|'confirmed'> {
         if (!this.session?.open) {
             return true
         }
@@ -80,7 +80,7 @@ export class TelnetTabComponent extends ConnectableTerminalTabComponent<TelnetPr
                 defaultId: 0,
                 cancelId: 1,
             },
-        )).response === 0
+        )).response === 0 && 'confirmed'
     }
 
     protected isSessionExplicitlyTerminated (): boolean {

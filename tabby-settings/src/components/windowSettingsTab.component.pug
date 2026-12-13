@@ -387,6 +387,36 @@ h3.mt-4(translate) Tabs
         (ngModelChange)='config.save();',
     )
 
+.form-line(*ngIf='!config.store.terminal.hideCloseButton')
+    .header
+        .title(translate) Hide close button on inactive tabs
+        .description(translate) The close button only appears once a tab is selected, so clicking a tab to select it can't close it by accident. Middle-clicking an inactive tab still closes it.
+
+    toggle(
+        [(ngModel)]='config.store.terminal.hideCloseButtonOnInactiveTabs',
+        (ngModelChange)='config.save();',
+    )
+
+.ms-5.form-line(*ngIf='!config.store.terminal.hideCloseButton && config.store.terminal.hideCloseButtonOnInactiveTabs')
+    .header
+        .title(translate) Double-click to close inactive tabs
+        .description(translate) Double-clicking the spot where the close button is hidden closes the tab, instead of opening the rename dialog. With many tabs open, that spot covers most of each tab. Double-clicking the rest of the tab still renames it. If "Ask before closing a tab" is on, it asks first.
+
+    toggle(
+        [(ngModel)]='config.store.terminal.doubleClickClosesInactiveTabs',
+        (ngModelChange)='config.save();',
+    )
+
+.form-line
+    .header
+        .title(translate) Ask before closing a tab
+        .description(translate) Asks when you use the close button, middle click, the hotkey or a menu. Closing several tabs from the menu asks once. Tabs that already warn about a running process or an open connection show only that warning. Closing the window, or one pane of a split tab, doesn't ask.
+
+    toggle(
+        [(ngModel)]='config.store.appearance.confirmTabClose',
+        (ngModelChange)='config.save();',
+    )
+
 .form-line
     .header
         .title(translate) Close the window after closing the last tab

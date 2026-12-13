@@ -20,7 +20,7 @@ profile-icon(
     i.fas.fa-thumbtack
 
 .name(
-    [class.no-hover]='config.store.terminal.hideCloseButton && config.store.terminal.hideTabOptionsButton'
+    [class.no-hover]='(config.store.terminal.hideCloseButton || isCloseButtonHidden) && config.store.terminal.hideTabOptionsButton'
     cdkDrag,
     cdkDragRootElement='tab-header',
     [cdkDragData]='tab',
@@ -31,6 +31,11 @@ profile-icon(
 .buttons
     button(*ngIf='!config.store.terminal.hideTabOptionsButton',(click)='onContextMenu($event)') !{require('../icons/tab-options.svg')}
 
-    button(*ngIf='!config.store.terminal.hideCloseButton && !tab.effectivelyPinned',(click)='app.closeTab(tab, true)') &times;
+    button(
+        *ngIf='!config.store.terminal.hideCloseButton && !tab.effectivelyPinned',
+        [style.visibility]='isCloseButtonHidden ? "hidden" : null',
+        (click)='onCloseButtonClick($event)',
+        #closeButton,
+    ) &times;
 
 ng-content
