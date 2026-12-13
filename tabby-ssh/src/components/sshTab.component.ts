@@ -134,9 +134,12 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
             this.startSpinner(this.translate.instant(_('Connecting')))
 
+            // Only this tab has the session until it is connected. `complete` also fires if the tab is closed already.
+            const tabSubscription = this.destroyed$.subscribe({ complete: () => session?.destroy() })
             try {
                 await session.start()
             } finally {
+                tabSubscription.unsubscribe()
                 this.stopSpinner()
             }
 
@@ -176,6 +179,10 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         try {
             await this.initializeSessionMaybeMultiplex(true)
         } catch {
+            if (!this.frontend) {
+                // The tab has been closed
+                return
+            }
             try {
                 await this.initializeSessionMaybeMultiplex(false)
             } catch (e) {

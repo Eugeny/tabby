@@ -131,9 +131,10 @@ export class SSHSession {
     private privateKeyImporters: AutoPrivateKeyLocator[]
     private previouslyDisconnected = false
     private destroyed = false
+    private inKeyboardInteractiveAuth = false
 
     get isReusable (): boolean {
-        return this.open && !this.previouslyDisconnected && this.ssh instanceof russh.AuthenticatedSSHClient
+        return this.open && !this.destroyed && !this.previouslyDisconnected && this.ssh instanceof russh.AuthenticatedSSHClient
     }
 
     constructor (
@@ -380,8 +381,21 @@ export class SSHSession {
         return new SFTPSession(this.sftp, this.injector)
     }
 
+    /** Stops start() once the session is destroyed, and disconnects a client that destroy() could not */
+    private assertNotDestroyed (): void {
+        if (!this.destroyed) {
+            return
+        }
+        // `ssh` is only assigned once start() has connected
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        this.ssh?.disconnect().catch(() => null)
+        throw new Error('SSH session was destroyed while connecting')
+    }
+
     async start (): Promise<void> {
+        this.assertNotDestroyed()
         await this.init()
+        this.assertNotDestroyed()
 
         const algorithms = {}
         for (const key of Object.values(SSHAlgorithmType)) {
@@ -423,10 +437,13 @@ export class SSHSession {
         } else {
             transport = await russh.SshTransport.newSocket(`${this.profile.options.host.trim()}:${this.profile.options.port ?? 22}`)
         }
+        // russh cannot close an unused transport, so that is left to the garbage collector
+        this.assertNotDestroyed()
 
         this.ssh = await russh.SSHClient.connect(
             transport,
             async key => {
+                this.assertNotDestroyed()
                 if (!await this.verifyHostKey(key)) {
                     return false
                 }
@@ -446,6 +463,7 @@ export class SSHSession {
                 connectionTimeoutSeconds: this.profile.options.readyTimeout ? Math.round(this.profile.options.readyTimeout / 1000) : undefined,
             },
         )
+        this.assertNotDestroyed()
 
         this.ssh.banner$.subscribe(banner => {
             if (!this.profile.options.skipBanner) {
@@ -455,7 +473,7 @@ export class SSHSession {
 
         this.previouslyDisconnected = false
         this.ssh.disconnect$.subscribe(() => {
-            if (!this.previouslyDisconnected) {
+            if (!this.previouslyDisconnected && !this.destroyed) {
                 this.previouslyDisconnected = true
                 // Let service messages drain
                 setTimeout(() => {
@@ -476,6 +494,7 @@ export class SSHSession {
             } catch {
                 this.authUsername = 'root'
             }
+            this.assertNotDestroyed()
         }
 
         if (this.authUsername?.startsWith('$')) {
@@ -488,9 +507,11 @@ export class SSHSession {
         }
 
         await this.populateStoredPasswordsForResolvedUsername()
+        this.assertNotDestroyed()
 
         const authenticatedClient = await this.handleAuth()
         if (authenticatedClient) {
+            this.assertNotDestroyed()
             this.ssh = authenticatedClient
         } else {
             this.ssh.disconnect().catch(() => null)
@@ -655,6 +676,7 @@ export class SSHSession {
         try {
             return await this._handleAuth()
         } finally {
+            this.inKeyboardInteractiveAuth = false
             subscription.unsubscribe()
         }
     }
@@ -695,11 +717,16 @@ export class SSHSession {
         while (true) {
             const method = selectNextAuthMethod(remainingMethods, methodsLeft, sshAuthTypeForMethod)
 
+            // A server that hangs up has rejected the login, even though that destroys the session too
+            if (!this.previouslyDisconnected) {
+                this.assertNotDestroyed()
+            }
             if (this.previouslyDisconnected || !method) {
                 return null
             }
 
             remainingMethods = remainingMethods.filter(x => x !== method)
+            this.inKeyboardInteractiveAuth = method.type === 'keyboard-interactive'
 
             if (method.type === 'saved-password') {
                 this.emitServiceMessage(this.translate.instant('Using saved password'))
@@ -784,11 +811,17 @@ export class SSHSession {
 
                         this.emitKeyboardInteractivePrompt(prompt)
 
+                        // Nobody answers once the session is destroyed. `complete` also fires if it already is.
+                        const destroySubscription = this.willDestroy$.subscribe({ complete: () => prompt.reject() })
                         try {
                             // eslint-disable-next-line @typescript-eslint/await-thenable
                             responses = await prompt.promise
                         } catch {
+                            // russh ignores anything else, a disconnect included, until the request has an answer
+                            await this.ssh.continueKeyboardInteractiveAuthentication([]).catch(() => null)
                             break // this loop
+                        } finally {
+                            destroySubscription.unsubscribe()
                         }
                     }
 
@@ -888,9 +921,10 @@ export class SSHSession {
         this.willDestroy.next()
         this.willDestroy.complete()
         this.serviceMessage.complete()
-        // `ssh` is only assigned once start() has connected
+        this.keyboardInteractivePrompt.complete()
+        // `ssh` is only assigned once start() has connected. During keyboard-interactive auth start() disconnects it.
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-        if (!this.previouslyDisconnected && this.ssh) {
+        if (!this.previouslyDisconnected && !this.inKeyboardInteractiveAuth && this.ssh) {
             try {
                 await this.ssh.disconnect()
             } catch (error) {
