@@ -78,6 +78,10 @@ export class TerminalHotkeyProvider extends HotkeyProvider {
             name: this.translate.instant('Focus all panes at once (broadcast)'),
         },
         {
+            id: 'pane-toggle-broadcast-group',
+            name: this.translate.instant('Add or remove the current pane from the broadcast group'),
+        },
+        {
             id: 'focus-all-tabs',
             name: this.translate.instant('Focus all tabs at once (broadcast)'),
         },

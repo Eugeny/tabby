@@ -92,6 +92,24 @@ export class TerminalCommandProvider extends CommandProvider {
             })
         }
 
+        const pane = tab instanceof SplitTabComponent ? tab.getFocusedTab() : tab
+        // A marked pane keeps the command after the other panes close, so the mark can be removed
+        if (splitTab && pane instanceof BaseTerminalTabComponent && (splitTab.getAllTabs().length > 1 || this.multifocus.isInBroadcastGroup(pane))) {
+            commands.push({
+                id: 'terminal:toggle-pane-broadcast-group',
+                group: 'terminal:misc',
+                weight: 1.04,
+                label: this.multifocus.isInBroadcastGroup(pane)
+                    ? this.translate.instant('Remove from broadcast group')
+                    : this.translate.instant('Add to broadcast group'),
+                locations: tab.parent instanceof SplitTabComponent ? [CommandLocation.TabBodyMenu] : [],
+                hotkey: 'pane-toggle-broadcast-group',
+                run: async () => {
+                    this.multifocus.toggleInBroadcastGroup(pane)
+                },
+            })
+        }
+
         if (tab instanceof BaseTerminalTabComponent) {
             commands.push({
                 id: 'terminal:save-as-profile',
@@ -192,7 +210,7 @@ export class TerminalCommandProvider extends CommandProvider {
                 group: 'terminal:clipboard',
                 weight: -9.9,
                 hotkey: 'paste',
-                run: async () => tab.forEachFocusedTerminalPane(t => t.paste()),
+                run: async () => tab.paste(),
             })
 
             const actions: [string, string, () => any][] = [

@@ -217,8 +217,8 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
     /** @hidden */
     _dropZones: SplitDropZoneInfo[] = []
 
-    /** @hidden */
-    _allFocusMode = false
+    /** @hidden Panes treated as focused besides the focused one, e.g. broadcast targets (may include it) */
+    _alsoFocusedTabs: BaseTabComponent[] = []
 
     /** The pane whose progress this tab is currently showing */
     private progressSource: BaseTabComponent|null = null
@@ -356,6 +356,11 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
 
     getPaneGeometry (tab: BaseTabComponent): SplitPaneGeometry|null {
         return this.paneGeometries.get(tab) ?? null
+    }
+
+    /** @hidden Whether a pane is drawn and handled as focused */
+    _isFocusedPane (tab: BaseTabComponent): boolean {
+        return tab === this.focusedTab || this._alsoFocusedTabs.includes(tab)
     }
 
     focus (tab: BaseTabComponent): void {
@@ -919,7 +924,7 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
                     element.classList.toggle('child', true)
                     element.classList.toggle('maximized', child === this.maximizedTab)
                     element.classList.toggle('minimized', this.maximizedTab && child !== this.maximizedTab)
-                    element.classList.toggle('focused', this._allFocusMode || child === this.focusedTab)
+                    element.classList.toggle('focused', this._isFocusedPane(child))
                     element.style.left = `${geometry.x}%`
                     element.style.top = `${geometry.y}%`
                     element.style.width = `${geometry.w}%`
