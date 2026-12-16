@@ -96,6 +96,11 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     /** @hidden */
     @HostBinding('class.toolbar-revealed') revealToolbar = false
 
+    /** @hidden */
+    @HostBinding('class.broadcast-group-member') get isInBroadcastGroup (): boolean {
+        return this.multifocus.isInBroadcastGroup(this)
+    }
+
     frontend?: Frontend
 
     /** @hidden */
@@ -472,7 +477,13 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         await this.frontend.write(data)
     }
 
+    /**
+     * Pastes the clipboard into this pane, or into every pane receiving its input during a broadcast
+     */
     async paste (): Promise<void> {
+        // Picked before the confirmation below, which a click may answer after ending the broadcast
+        const targets: BaseTerminalTabComponent<any>[] = []
+        this.forEachFocusedTerminalPane(t => targets.push(t))
         let data = normalizePasteLineEndings(this.platform.readClipboard())
 
         if (this.config.store.terminal.replaceNewlinesWithSpacesOnPaste) {
@@ -513,10 +524,10 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
             }
         }
 
-        if (this.config.store.terminal.bracketedPaste && this.frontend?.supportsBracketedPaste()) {
-            data = `\x1b[200~${data}\x1b[201~`
+        for (const tab of targets) {
+            const bracketed = this.config.store.terminal.bracketedPaste && tab.frontend?.supportsBracketedPaste()
+            tab.sendInput(bracketed ? `\x1b[200~${data}\x1b[201~` : data)
         }
-        this.sendInput(data)
     }
 
     /**
@@ -626,7 +637,8 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
                 // terminal pane, so activate/focus this pane before pasting: the
                 // clipboard text should land in the prompt under the cursor (and
                 // subsequent keystrokes should go there) without a prior click.
-                if (this.parent instanceof SplitTabComponent && !this.parent._allFocusMode && this.parent.getFocusedTab() !== this) {
+                // Like a left click, this ends a broadcast unless it is the source pane
+                if (this.parent instanceof SplitTabComponent && this.parent.getFocusedTab() !== this) {
                     this.parent.focus(this)
                 } else {
                     this.frontend?.focus()
@@ -932,9 +944,10 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     }
 
     forEachFocusedTerminalPane (cb: (tab: BaseTerminalTabComponent<any>) => void): void {
-        if (this.parent && this.parent instanceof SplitTabComponent && this.parent._allFocusMode) {
-            for (const tab of this.parent.getAllTabs()) {
-                if (tab instanceof BaseTerminalTabComponent) {
+        const parent = this.parent
+        if (parent instanceof SplitTabComponent && parent._isFocusedPane(this)) {
+            for (const tab of parent.getAllTabs()) {
+                if (tab instanceof BaseTerminalTabComponent && parent._isFocusedPane(tab)) {
                     cb(tab)
                 }
             }

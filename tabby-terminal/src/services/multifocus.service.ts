@@ -6,7 +6,10 @@ import { SplitTabComponent, TranslateService, AppService } from 'tabby-core'
 @Injectable({ providedIn: 'root' })
 export class MultifocusService {
     private inputSubscription: Subscription|null = null
-    private currentTab: BaseTerminalTabComponent<any>|null = null
+    /** Kept apart from the source pane, whose parent is already gone when it is closed */
+    private currentSplitTab: SplitTabComponent|null = null
+    /** Panes picked for the next pane broadcast */
+    private broadcastGroup = new WeakSet<BaseTerminalTabComponent<any>>()
     private warningElement: HTMLElement
 
     constructor (
@@ -20,25 +23,29 @@ export class MultifocusService {
         document.body.appendChild(this.warningElement)
     }
 
-    start (currentTab: BaseTerminalTabComponent<any>, tabs: BaseTerminalTabComponent<any>[]): void {
-        if (this.inputSubscription) {
-            return
+    /** Returns whether a new broadcast was started */
+    start (currentTab: BaseTerminalTabComponent<any>, tabs: BaseTerminalTabComponent<any>[]): boolean {
+        if (this.inputSubscription !== null || !currentTab.frontend) {
+            return false
         }
 
         if (currentTab.parent instanceof SplitTabComponent) {
             const parent = currentTab.parent
-            parent._allFocusMode = true
+            parent._alsoFocusedTabs = tabs
             parent.layout()
+            this.currentSplitTab = parent
         }
 
-        this.currentTab = currentTab
-        this.inputSubscription = currentTab.frontend?.input$.subscribe(data => {
+        this.inputSubscription = currentTab.frontend.input$.subscribe(data => {
             for (const tab of tabs) {
                 if (tab !== currentTab) {
                     tab.sendInput(data)
                 }
             }
-        }) ?? null
+        })
+        // Closing or replacing the source pane may not blur any other pane
+        this.inputSubscription.add(currentTab.destroyed$.subscribe(() => this.cancel()))
+        return true
     }
 
     cancel (): void {
@@ -50,11 +57,11 @@ export class MultifocusService {
         }
         this.inputSubscription.unsubscribe()
         this.inputSubscription = null
-        if (this.currentTab?.parent instanceof SplitTabComponent) {
-            this.currentTab.parent._allFocusMode = false
-            this.currentTab.parent.layout()
+        if (this.currentSplitTab) {
+            this.currentSplitTab._alsoFocusedTabs = []
+            this.currentSplitTab.layout()
+            this.currentSplitTab = null
         }
-        this.currentTab = null
     }
 
     focusAllTabs (): void {
@@ -77,24 +84,58 @@ export class MultifocusService {
                 }
             }) as (_) => BaseTerminalTabComponent<any>[])
             .flat()
-        this.start(currentTab, tabs)
+        if (!this.start(currentTab, tabs)) {
+            return
+        }
 
         this.warningElement.style.display = 'block'
         document.querySelector('app-root')!['style'].border = '5px solid red'
     }
 
+    /**
+     * Broadcasts to the panes in the active tab's broadcast group,
+     * or to all of its panes if the group has fewer than two
+     */
     focusAllPanes (): void {
-        const currentTab = this.app.activeTab
-        if (!currentTab || !(currentTab instanceof SplitTabComponent)) {
+        if (this.inputSubscription) {
+            // Already broadcasting: keep its targets
+            return
+        }
+        const splitTab = this.app.activeTab
+        if (!(splitTab instanceof SplitTabComponent)) {
             return
         }
 
-        const pane = currentTab.getFocusedTab()
-        if (!pane || !(pane instanceof BaseTerminalTabComponent)) {
+        const focused = splitTab.getFocusedTab()
+        if (!(focused instanceof BaseTerminalTabComponent)) {
             return
         }
-        const tabs = currentTab.getAllTabs().filter(t => t instanceof BaseTerminalTabComponent)
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-        this.start(pane, tabs as any)
+        const panes = splitTab.getAllTabs().filter((t): t is BaseTerminalTabComponent<any> => t instanceof BaseTerminalTabComponent)
+        const groupPanes = panes.filter(t => this.isInBroadcastGroup(t))
+        const targets = groupPanes.length >= 2 ? groupPanes : panes
+        // The group is picked for one broadcast only
+        groupPanes.forEach(t => this.broadcastGroup.delete(t))
+
+        // Type into a pane that is part of the broadcast
+        const source = targets.includes(focused) ? focused : targets[0]
+        if (source !== focused) {
+            splitTab.focus(source)
+        }
+        this.start(source, targets)
+    }
+
+    /**
+     * Adds a pane to the broadcast group, or removes it if it is already there
+     */
+    toggleInBroadcastGroup (pane: BaseTerminalTabComponent<any>): void {
+        if (this.isInBroadcastGroup(pane)) {
+            this.broadcastGroup.delete(pane)
+        } else {
+            this.broadcastGroup.add(pane)
+        }
+    }
+
+    isInBroadcastGroup (pane: BaseTerminalTabComponent<any>): boolean {
+        return this.broadcastGroup.has(pane)
     }
 }

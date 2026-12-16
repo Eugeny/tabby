@@ -65,3 +65,9 @@
         padding-left: 90px;
     }
 }
+
+// Marks a pane picked for the next broadcast
+:host.broadcast-group-member {
+    outline: 1px dashed var(--theme-primary);
+    outline-offset: -2px;
+}
