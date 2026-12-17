@@ -1,7 +1,7 @@
 import * as glasstron from 'glasstron'
 import { autoUpdater } from 'electron-updater'
 import { Subject, Observable, debounceTime } from 'rxjs'
-import { BrowserWindow, app, ipcMain, Rectangle, Menu, screen, BrowserWindowConstructorOptions, TouchBar, nativeImage, WebContents, nativeTheme } from 'electron'
+import { BrowserWindow, app, ipcMain, powerMonitor, Rectangle, Menu, screen, BrowserWindowConstructorOptions, TouchBar, nativeImage, WebContents, nativeTheme } from 'electron'
 import ElectronConfig = require('electron-config')
 import { enable as enableRemote } from '@electron/remote/main'
 import * as path from 'path'
@@ -44,6 +44,7 @@ export class Window {
     private touchBarControl: any
     private isFluentVibrancy = false
     private dockHidden = false
+    private workspaceRefreshTimer: ReturnType<typeof setTimeout> | null = null
 
     get visible$ (): Observable<boolean> { return this.visible }
     get closed$ (): Observable<void> { return this.closed }
@@ -340,6 +341,36 @@ export class Window {
         }
     }
 
+    private refreshDockedWorkspaces (): void {
+        if (process.platform !== 'darwin' || !this.window || this.window.isDestroyed() || !this.isDockedOnTop()) {
+            return
+        }
+        // Toggle off and back on so macOS WindowServer re-registers the window across current Spaces
+        this.window.setVisibleOnAllWorkspaces(false)
+        this.window.setVisibleOnAllWorkspaces(true, {
+            visibleOnFullScreen: true,
+            skipTransformProcessType: true,
+        })
+        if (this.window.fullScreenable) {
+            this.window.setFullScreenable(false)
+        }
+        app.dock?.hide()
+        this.dockHidden = true
+        if (this.window.isVisible()) {
+            this.window.setAlwaysOnTop(true, 'screen-saver', 1)
+        }
+    }
+
+    private scheduleDockedWorkspacesRefresh (): void {
+        if (this.workspaceRefreshTimer) {
+            clearTimeout(this.workspaceRefreshTimer)
+        }
+        this.workspaceRefreshTimer = setTimeout(() => {
+            this.workspaceRefreshTimer = null
+            this.refreshDockedWorkspaces()
+        }, 300)
+    }
+
     private setupWindowManagement () {
         if (!this.window) {
             return
@@ -362,6 +393,27 @@ export class Window {
         this.window.on('closed', () => {
             moveSubscription.unsubscribe()
         })
+
+        if (process.platform === 'darwin') {
+            const onWorkspaceChange = () => this.scheduleDockedWorkspacesRefresh()
+            powerMonitor.on('resume', onWorkspaceChange)
+            powerMonitor.on('unlock-screen', onWorkspaceChange)
+            screen.on('display-added', onWorkspaceChange)
+            screen.on('display-removed', onWorkspaceChange)
+            screen.on('display-metrics-changed', onWorkspaceChange)
+
+            this.window.on('closed', () => {
+                if (this.workspaceRefreshTimer) {
+                    clearTimeout(this.workspaceRefreshTimer)
+                    this.workspaceRefreshTimer = null
+                }
+                powerMonitor.removeListener('resume', onWorkspaceChange)
+                powerMonitor.removeListener('unlock-screen', onWorkspaceChange)
+                screen.removeListener('display-added', onWorkspaceChange)
+                screen.removeListener('display-removed', onWorkspaceChange)
+                screen.removeListener('display-metrics-changed', onWorkspaceChange)
+            })
+        }
 
         this.window.on('enter-full-screen', () => this.send('host:window-enter-full-screen'))
         this.window.on('leave-full-screen', () => this.send('host:window-leave-full-screen'))
