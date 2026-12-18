@@ -31,12 +31,10 @@ export class ElectronDockingService extends DockingService {
             return
         }
 
-        let display = this.electron.screen.getAllDisplays()
-            .filter(x => x.id === this.config.store.appearance.dockScreen)[0]
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-        if (!display) {
-            display = this.getCurrentScreen()
-        }
+        const dockScreen = this.config.store.appearance.dockScreen
+        const display = dockScreen === 'primary'
+            ? this.electron.screen.getPrimaryDisplay()
+            : this.electron.screen.getAllDisplays().find(x => x.id === dockScreen) ?? this.getCurrentScreen()
 
         const newBounds: Bounds = { x: 0, y: 0, width: 0, height: 0 }
 
@@ -76,14 +74,13 @@ export class ElectronDockingService extends DockingService {
     }
 
     getScreens (): Screen[] {
-        const primaryDisplayID = this.electron.screen.getPrimaryDisplay().id
         return this.electron.screen.getAllDisplays().sort((a, b) =>
             a.bounds.x === b.bounds.x ? a.bounds.y - b.bounds.y : a.bounds.x - b.bounds.x,
         ).map((display, index) => {
             return {
                 ...display,
                 id: display.id,
-                name: display.id === primaryDisplayID ? 'Primary Display' : `Display ${index + 1}`,
+                name: `Display ${index + 1}`,
             }
         })
     }
