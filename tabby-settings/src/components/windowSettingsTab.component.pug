@@ -212,19 +212,29 @@ h3.mt-4(translate) Docking
             id='dockScreenCurrent',
             value='current'
         )
-        label.btn.btn-secondary(id='dockScreenCurrent')
+        label.btn.btn-secondary(for='dockScreenCurrent')
             span(translate) Current
         input.btn-check(
-            *ngFor='let screen of screens',
             type='radio',
             name='dockScreen',
             [(ngModel)]='config.store.appearance.dockScreen',
             (ngModelChange)='saveConfiguration(); docking.dock()',
-            id='dockScreen{{screen.id}}',
-            [value]='screen.id'
+            id='dockScreenPrimary',
+            value='primary'
         )
-        label.btn.btn-secondary(*ngFor='let screen of screens', for='dockScreen{{screen.id}}')
-            | {{screen.name}}
+        label.btn.btn-secondary(for='dockScreenPrimary')
+            span(translate) Primary Display
+        ng-container(*ngFor='let screen of screens')
+            input.btn-check(
+                type='radio',
+                name='dockScreen',
+                [(ngModel)]='config.store.appearance.dockScreen',
+                (ngModelChange)='saveConfiguration(); docking.dock()',
+                id='dockScreen{{screen.id}}',
+                [value]='screen.id'
+            )
+            label.btn.btn-secondary(for='dockScreen{{screen.id}}')
+                | {{screen.name}}
 
 .ms-5.form-line(*ngIf='docking && config.store.appearance.dock != "off"')
     .header

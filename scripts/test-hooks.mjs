@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
 const TABBY_CORE_STUB = `
+export { DockingService } from '${new URL('../tabby-core/src/services/docking.service.ts', import.meta.url).href}'
+export const BOOTSTRAP_DATA = Symbol('BOOTSTRAP_DATA')
 export class SubscriptionContainer {
     constructor () { this.subscriptions = [] }
     addSubscription (s) { this.subscriptions.push(s) }
