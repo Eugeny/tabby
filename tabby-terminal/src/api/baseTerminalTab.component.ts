@@ -422,8 +422,8 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
                 // which would overwrite the restored history and marker. Push the restored
                 // content into scrollback and move cursor to top-left so ConPTY writes on a clean screen.
                 const isConPTY = this.hostApp.platform === Platform.Windows && this.config.store.terminal.useConPTY
-                if (isConPTY && this.size?.rows) {
-                    this.frontendWriteLock = this.frontendWriteLock.then(() => this.frontend!.write('\r\n'.repeat(this.size!.rows) + '\x1b[H'))
+                if (isConPTY && this.size.rows) {
+                    this.frontendWriteLock = this.frontendWriteLock.then(() => this.frontend!.write('\r\n'.repeat(this.size.rows) + '\x1b[H'))
                 }
             }
         }
