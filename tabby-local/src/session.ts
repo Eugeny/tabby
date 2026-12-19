@@ -1,4 +1,5 @@
 import * as fs from 'mz/fs'
+import * as path from 'path'
 import { Injector } from '@angular/core'
 import { HostAppService, ConfigService, WIN_BUILD_BUNDLED_CONPTY_SUPPORTED, isWindowsBuild, Platform, BootstrapData, BOOTSTRAP_DATA, LogService } from 'tabby-core'
 import { BaseSession } from 'tabby-terminal'
@@ -266,7 +267,9 @@ export class Session extends BaseSession {
         // containing `D:\tools\7z.exe`), which are useless as a CWD and
         // break process spawning once inherited by another tab.
         const guess = match[0].trim()
-        if (await isDirectory(guess)) {
+        // Only accept absolute Windows paths (e.g. C:\Users, D:/Projects)
+        // to avoid drive-relative paths like 'e:' from 'more: '
+        if (path.win32.isAbsolute(guess) && await isDirectory(guess)) {
             this.guessedCWD = guess
         }
     }
