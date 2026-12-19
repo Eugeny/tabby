@@ -8,15 +8,15 @@ import { getEnvironment, substituteEnv } from './environment'
 import { resolveGuestCWD } from './wslPath'
 import { isDirectory, isDirectorySync } from './util'
 
-function usableCWD (path?: string|null): string|undefined {
-    if (!path) {
+function usableCWD (cwd?: string|null): string|undefined {
+    if (!cwd) {
         return undefined
     }
-    if (!isDirectorySync(path)) {
-        console.warn('Ignoring invalid CWD:', path)
+    if (!isDirectorySync(cwd)) {
+        console.warn('Ignoring invalid CWD:', cwd)
         return undefined
     }
-    return path
+    return cwd
 }
 
 const windowsDirectoryRegex = /([a-zA-Z]:[^\:\[\]\?\"\<\>\|]+)/mi
