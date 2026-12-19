@@ -599,7 +599,17 @@ export class SSHSession {
             const agent = await russh.SSHAgentStream.connect(spec)
             channel.data$.subscribe(data => agent.write(data))
             agent.data$.subscribe(data => channel.write(data), undefined, () => channel.close())
-            channel.closed$.subscribe(() => agent.close())
+            channel.closed$.subscribe(() => {
+                if (!agent.destroyed) {
+                    agent.close()
+                }
+            })
+            channel.eof$.subscribe(() => {
+                if (!agent.destroyed) {
+                    agent.close()
+                }
+                channel.close()
+            })
         })
     }
 
