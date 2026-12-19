@@ -25,6 +25,15 @@ div
 
     .form-line
         .header
+            .title(translate) Wrap lines
+            .description(translate) Wrap long lines to fit the terminal width. Disable to keep lines unwrapped and scroll horizontally.
+        toggle(
+            [(ngModel)]='config.store.terminal.wrapLines',
+            (ngModelChange)='config.save()',
+        )
+
+    .form-line
+        .header
             .title(translate) Draw bold text in bright colors
         toggle(
             [(ngModel)]='config.store.terminal.drawBoldTextInBrightColors',

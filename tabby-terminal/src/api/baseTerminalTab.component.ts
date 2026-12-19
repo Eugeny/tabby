@@ -433,12 +433,14 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     /**
      * Feeds input into the active session
      */
-    sendInput (data: string|Buffer): void {
+    sendInput (data: string|Buffer, isUserInput = true): void {
         if (!(data instanceof Buffer)) {
             data = Buffer.from(data, 'utf-8')
         }
         this.session?.feedFromTerminal(data)
-        if (this.config.store.terminal.scrollOnInput && !data.equals(OSC_FOCUS_IN) && !data.equals(OSC_FOCUS_OUT)) {
+        // Automatic terminal replies (e.g. cursor position reports sent after a resize) are
+        // not typing and must not scroll the viewport to the bottom.
+        if (isUserInput && this.config.store.terminal.scrollOnInput && !data.equals(OSC_FOCUS_IN) && !data.equals(OSC_FOCUS_OUT)) {
             this.frontend?.scrollToBottom()
         }
     }
@@ -720,7 +722,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         })
 
         this.termContainerSubscriptions.subscribe(this.frontend.input$, data => {
-            this.sendInput(data)
+            this.sendInput(data, frontend.lastInputWasUserInput())
         })
 
         this.termContainerSubscriptions.subscribe(this.frontend.resize$.pipe(auditTime(100)), ({ columns, rows }) => {

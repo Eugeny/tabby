@@ -38,6 +38,14 @@ export abstract class Frontend {
     get bell$ (): Observable<void> { return this.bell }
     get contentUpdated$ (): Observable<void> { return this.contentUpdated }
     get input$ (): Observable<Buffer> { return this.input }
+
+    /**
+     * Whether the data currently being emitted on input$ is genuine user input. False while
+     * the terminal forwards an automatic reply (cursor position report, device attributes,
+     * etc.) to a query from the application; those must not count as typing.
+     */
+    lastInputWasUserInput (): boolean { return true }
+
     get resize$ (): Observable<ResizeEvent> { return this.resize }
     get dragOver$ (): Observable<DragEvent> { return this.dragOver }
     get drop$ (): Observable<DragEvent> { return this.drop }
