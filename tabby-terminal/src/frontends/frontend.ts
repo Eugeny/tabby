@@ -27,6 +27,7 @@ export abstract class Frontend {
     protected contentUpdated = new Subject<void>()
     protected input = new Subject<Buffer>()
     protected resize = new ReplaySubject<ResizeEvent>(1)
+    protected urgentResize = new Subject<ResizeEvent>()
     protected dragOver = new Subject<DragEvent>()
     protected drop = new Subject<DragEvent>()
     protected destroyed = new Subject<void>()
@@ -38,7 +39,23 @@ export abstract class Frontend {
     get bell$ (): Observable<void> { return this.bell }
     get contentUpdated$ (): Observable<void> { return this.contentUpdated }
     get input$ (): Observable<Buffer> { return this.input }
+
+    /**
+     * Whether the data currently being emitted on input$ is genuine user input. False while
+     * the terminal forwards an automatic reply (cursor position report, device attributes,
+     * etc.) to a query from the application; those must not count as typing.
+     */
+    lastInputWasUserInput (): boolean { return true }
+
+    /**
+     * Called for user input before it is sent to the session, allowing the frontend to prepare
+     * for it (e.g. widen an unwrapped buffer before pasted text is echoed).
+     */
+    beforeUserInput (data: Buffer): void { } // eslint-disable-line
+
     get resize$ (): Observable<ResizeEvent> { return this.resize }
+    /** Resizes that must reach the PTY before further input is sent (bypasses resize debouncing). */
+    get urgentResize$ (): Observable<ResizeEvent> { return this.urgentResize }
     get dragOver$ (): Observable<DragEvent> { return this.dragOver }
     get drop$ (): Observable<DragEvent> { return this.drop }
     get destroyed$ (): Observable<void> { return this.destroyed }
@@ -56,6 +73,7 @@ export abstract class Frontend {
             this.contentUpdated,
             this.input,
             this.resize,
+            this.urgentResize,
             this.dragOver,
             this.drop,
             this.destroyed,
