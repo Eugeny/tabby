@@ -6,9 +6,9 @@ import { describe, it } from 'node:test'
 import {
     canReflowOnResize, computeMaxNoWrapCols, computeNoWrapCols, FALLBACK_NOWRAP_COLS,
     getLogicalCursorColumn, locateLogicalCursor, MAX_NOWRAP_COLS, measureMaxLineWidth,
-    measureWidestWrappedLine, nextGrownCols,
+    measureWidestWrappedLine, nextGrownCols, resolveNoWrapColsLimit,
+    type LineWrapBuffer, type LineWrapLine,
 } from '../src/frontends/lineWrap.ts'
-import type { LineWrapBuffer, LineWrapLine } from '../src/frontends/lineWrap.ts'
 
 /** Builds a fake xterm buffer. `wrapped` marks a row as a continuation of the row above. */
 function buffer (rows: { text?: string, length?: number, wrapped?: boolean }[]): LineWrapBuffer {
@@ -122,6 +122,17 @@ describe('lineWrap column sizing', () => {
         assert.equal(computeNoWrapCols({ ...base, neededCols: 80 }), 80)
         assert.equal(computeNoWrapCols({ ...base, neededCols: 150 }), 151)
         assert.equal(computeNoWrapCols({ ...base, currentCols: 80, neededCols: 150 }), 151)
+        // idle trimming keeps 25% headroom so typing does not immediately resize again
+        assert.equal(computeNoWrapCols({ ...base, neededCols: 150, headroom: true }), 150 + Math.ceil(150 * 0.25))
+    })
+
+    it('allows very long lines when the limit is unlimited', () => {
+        const base = { viewportCols: 80, currentCols: 80, maxCols: MAX_NOWRAP_COLS, reflow: true }
+        assert.equal(computeNoWrapCols({ ...base, neededCols: 7000 }), 7001)
+        assert.equal(computeNoWrapCols({ ...base, neededCols: 7000, headroom: true }), 7000 + Math.ceil(7000 * 0.25))
+        assert.equal(nextGrownCols(7000, 1024, 80, MAX_NOWRAP_COLS), 7000)
+        // a configured maximum still caps the width
+        assert.equal(computeNoWrapCols({ ...base, maxCols: 2048, neededCols: 7000 }), 2048)
     })
 
     it('never shrinks below the viewport and caps at maxCols', () => {
@@ -139,6 +150,8 @@ describe('lineWrap column sizing', () => {
         assert.equal(computeNoWrapCols({ ...base, viewportCols: 1500 }), 1500)
         // and stays within the maximum
         assert.equal(computeNoWrapCols({ ...base, maxCols: 600 }), 600)
+        // never shrinks below the current width, even if the configured limit is lower
+        assert.equal(computeNoWrapCols({ ...base, currentCols: 1024, maxCols: 600 }), 1024)
     })
 })
 
@@ -154,13 +167,27 @@ describe('lineWrap xterm capabilities', () => {
     })
 
     it('keeps the wide buffer canvas within a safe size', () => {
-        assert.equal(computeMaxNoWrapCols(8, 1), 1024)
-        assert.equal(computeMaxNoWrapCols(9, 1), Math.floor(8192 / 9))
+        assert.equal(computeMaxNoWrapCols(8, 1), Math.floor(16384 / 8))
+        assert.equal(computeMaxNoWrapCols(9, 1), Math.floor(16384 / 9))
         // fractional cell widths are rounded up to whole device pixels
-        assert.equal(computeMaxNoWrapCols(8, 1.5), Math.floor(8192 / 12))
-        assert.equal(computeMaxNoWrapCols(0, 1), MAX_NOWRAP_COLS)
-        assert.equal(computeMaxNoWrapCols(8, 0), MAX_NOWRAP_COLS)
+        assert.equal(computeMaxNoWrapCols(8, 1.5), Math.floor(16384 / 12))
+        // unknown cell metrics must not claim that a wide buffer fits WebGL
+        assert.equal(computeMaxNoWrapCols(0, 1), 2)
+        assert.equal(computeMaxNoWrapCols(8, 0), 2)
         assert.equal(computeMaxNoWrapCols(10000, 1), 2)
+        // never exceeds the hard buffer width bound
+        assert.equal(computeMaxNoWrapCols(1, 1, 1000000), MAX_NOWRAP_COLS)
+    })
+
+    it('resolves the configured line length limit, with 0 meaning unlimited', () => {
+        assert.equal(resolveNoWrapColsLimit(0), MAX_NOWRAP_COLS)
+        assert.equal(resolveNoWrapColsLimit(-10), MAX_NOWRAP_COLS)
+        assert.equal(resolveNoWrapColsLimit(NaN), MAX_NOWRAP_COLS)
+        assert.equal(resolveNoWrapColsLimit(undefined as any), MAX_NOWRAP_COLS)
+        assert.equal(resolveNoWrapColsLimit(200), 200)
+        assert.equal(resolveNoWrapColsLimit(200.9), 200)
+        assert.equal(resolveNoWrapColsLimit('300' as any), 300)
+        assert.equal(resolveNoWrapColsLimit(1e9), MAX_NOWRAP_COLS)
     })
 })
 
@@ -192,8 +219,8 @@ describe('no-wrap mode xterm internals', () => {
     })
 
     it('mirrors xterm\'s reflow capability check', () => {
-        const buffer = readSource('common/buffer/Buffer.ts')
-        assert.match(buffer, /windowsPty\.backend === 'conpty' && windowsPty\.buildNumber >= 21376/, 'xterm changed when ConPTY reflows on resize')
-        assert.match(buffer, /this\._hasScrollback && !this\._optionsService\.rawOptions\.windowsMode/, 'xterm changed how windowsMode disables reflow')
+        const bufferSource = readSource('common/buffer/Buffer.ts')
+        assert.match(bufferSource, /windowsPty\.backend === 'conpty' && windowsPty\.buildNumber >= 21376/, 'xterm changed when ConPTY reflows on resize')
+        assert.match(bufferSource, /this\._hasScrollback && !this\._optionsService\.rawOptions\.windowsMode/, 'xterm changed how windowsMode disables reflow')
     })
 })

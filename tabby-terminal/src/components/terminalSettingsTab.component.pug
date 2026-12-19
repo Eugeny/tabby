@@ -32,6 +32,19 @@ div
             (ngModelChange)='config.save()',
         )
 
+    .form-line(*ngIf='!config.store.terminal.wrapLines')
+        .header
+            .title(translate) Maximum line length
+            .description(translate) Lines longer than this many columns wrap instead of scrolling horizontally. The terminal width is the minimum; 0 means unlimited (up to 32767 columns).
+        input.form-control(
+            type='number',
+            min='0',
+            placeholder='Unlimited',
+            [ngModel]='wrapLinesMaxLengthDraft',
+            (ngModelChange)='onWrapLinesMaxLengthChange($event)',
+            (change)='onWrapLinesMaxLengthCommit()',
+        )
+
     .form-line
         .header
             .title(translate) Draw bold text in bright colors

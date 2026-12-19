@@ -61,6 +61,7 @@ export class TerminalConfigProvider extends ConfigProvider {
             detectProgress: true,
             scrollbackLines: 25000,
             wrapLines: true,
+            wrapLinesMaxLength: 0,
             drawBoldTextInBrightColors: true,
             sixel: true,
             minimumContrastRatio: 4,

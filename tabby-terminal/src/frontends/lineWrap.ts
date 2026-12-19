@@ -27,10 +27,10 @@ export interface LineWrapTerminalOptions {
     }
 }
 
-/** Upper bound for the extra-wide buffer used in no-wrap mode. */
-export const MAX_NOWRAP_COLS = 1024
-/** The wide buffer's canvas may not exceed this many device pixels. */
-export const MAX_NOWRAP_CANVAS_PX = 8192
+/** Hard upper bound for the extra-wide buffer; Windows console/PTY widths are 16-bit shorts. */
+export const MAX_NOWRAP_COLS = 32767
+/** Fallback WebGL canvas width limit used until the GPU's real limit is known. */
+export const MAX_NOWRAP_CANVAS_PX = 16384
 /** Column count used when xterm cannot reflow lines, so widening cannot unwrap them. */
 export const FALLBACK_NOWRAP_COLS = 1024
 
@@ -51,15 +51,29 @@ export function canReflowOnResize (options: LineWrapTerminalOptions): boolean {
 }
 
 /**
- * Maximum column count whose canvas stays within the safe size for the current font/DPI.
- * WebGL canvases are allocated at `cols * cellWidth * devicePixelRatio` device pixels wide.
+ * Maximum column count whose WebGL canvas stays within `maxCanvasPx` device pixels.
+ * WebGL canvases are allocated at `cols * cellWidth * devicePixelRatio` device pixels wide,
+ * and larger buffers fall back to the DOM renderer, which has no canvas size limit.
  */
 export function computeMaxNoWrapCols (cellWidthCss: number, devicePixelRatio: number, maxCanvasPx = MAX_NOWRAP_CANVAS_PX): number {
     if (!(cellWidthCss > 0) || !(devicePixelRatio > 0)) {
-        return MAX_NOWRAP_COLS
+        // Unknown cell size: do not claim the buffer fits a WebGL canvas.
+        return 2
     }
     const deviceCellWidth = Math.max(1, Math.ceil(cellWidthCss * devicePixelRatio))
     return Math.max(2, Math.min(MAX_NOWRAP_COLS, Math.floor(maxCanvasPx / deviceCellWidth)))
+}
+
+/**
+ * Effective column limit for no-wrap mode. A positive configured value caps the buffer
+ * width; zero (or an invalid value) means unlimited up to the hard safety bound.
+ */
+export function resolveNoWrapColsLimit (configuredMaxLength: number): number {
+    const value = Number(configuredMaxLength)
+    if (!Number.isFinite(value) || value <= 0) {
+        return MAX_NOWRAP_COLS
+    }
+    return Math.min(Math.floor(value), MAX_NOWRAP_COLS)
 }
 
 /**
@@ -87,8 +101,8 @@ export function measureMaxLineWidth (lines: LineWrapBuffer): number {
 }
 
 /**
- * Widest logical line that still has wrapped continuation rows. Only wrapped lines can be
- * wider than the current column count, so this is the cheap check run after output.
+ * Widest logical line that still has wrapped continuation rows. Only lines followed by a
+ * wrapped row need measuring; all other rows are skipped without touching their cells.
  */
 export function measureWidestWrappedLine (lines: LineWrapBuffer): number {
     let max = 0
@@ -103,8 +117,13 @@ export function measureWidestWrappedLine (lines: LineWrapBuffer): number {
             if (width > max) {
                 max = width
             }
-        } else {
+        } else if (lines.get(y + 1)?.isWrapped) {
             width = line.getTrimmedLength()
+            if (width > max) {
+                max = width
+            }
+        } else {
+            width = 0
         }
     }
     return max
@@ -160,9 +179,18 @@ export function nextGrownCols (neededCols: number, currentCols: number, viewport
 }
 
 /**
+ * Extra columns kept beyond the widest line so typing or a cursor redraw does not immediately
+ * trigger another full-buffer resize, while still keeping the scrollbar close to the content.
+ */
+export function computeNoWrapHeadroom (neededCols: number): number {
+    return Math.max(2, Math.ceil(neededCols * 0.25))
+}
+
+/**
  * Target column count for no-wrap mode from the viewport size and buffer contents.
- * Returns viewportCols when everything fits, the widest line (+1 cell of headroom) when the
- * buffer holds wider lines, and never less than the viewport.
+ * Returns viewportCols when everything fits, the widest line (+1 cell, or +25% headroom when
+ * `headroom` is requested for idle trimming) when the buffer holds wider lines, and never less
+ * than the viewport.
  */
 export function computeNoWrapCols (options: {
     viewportCols: number
@@ -170,15 +198,18 @@ export function computeNoWrapCols (options: {
     neededCols: number
     maxCols: number
     reflow: boolean
+    headroom?: boolean
 }): number {
     const cap = Math.max(options.viewportCols, options.maxCols)
     if (!options.reflow) {
-        // Without reflow, widening cannot unwrap existing rows and narrowing would wrap more,
-        // so pick the widest supported buffer up front and only grow with the viewport.
+        // Without reflow, widening cannot unwrap existing rows and narrowing would truncate or
+        // hide content, so start at the fallback width and only ever grow.
         const fallback = Math.min(Math.max(options.viewportCols, FALLBACK_NOWRAP_COLS), cap)
-        return Math.max(Math.min(options.currentCols, cap), fallback)
+        return Math.max(options.currentCols, fallback)
     }
     const needed = Math.max(options.viewportCols, options.neededCols)
-    const target = needed > options.viewportCols ? needed + 1 : needed
+    const target = needed > options.viewportCols
+        ? needed + (options.headroom ? computeNoWrapHeadroom(needed) : 1)
+        : needed
     return Math.min(Math.max(options.viewportCols, target), cap)
 }

@@ -19,9 +19,11 @@ import { BaseTerminalProfile } from '../api/interfaces'
 import { getXtermBackgroundColor } from '../helpers'
 import { generatePalette } from '../generatePalette'
 import { disposeWebglAddon } from './webglAddon'
+import { installLazyBufferLine } from './lazyBufferLine'
 import {
-    canReflowOnResize, computeMaxNoWrapCols, computeNoWrapCols, getLogicalCursorColumn,
-    locateLogicalCursor, measureMaxLineWidth, measureWidestWrappedLine, nextGrownCols,
+    canReflowOnResize, computeMaxNoWrapCols, computeNoWrapCols, FALLBACK_NOWRAP_COLS,
+    getLogicalCursorColumn, locateLogicalCursor, MAX_NOWRAP_CANVAS_PX, measureMaxLineWidth,
+    measureWidestWrappedLine, nextGrownCols, resolveNoWrapColsLimit,
 } from './lineWrap'
 import './xterm.css'
 
@@ -143,10 +145,13 @@ export class XTermFrontend extends Frontend {
     private pinnedToBottom = true
     private pendingRendererRecovery = false
     private rendererRecoveryAttempts = 0
+    private webglWidthSuspended = false
+    private webglMaxViewportWidth = 0
 
     // No-wrap mode state. The xterm buffer is made wider than the viewport and shifted
     // horizontally through xterm's own scrollbar widget (see lineWrap.ts).
     private noWrapApplied: boolean
+    private appliedNoWrapMaxLength = 0
     private viewportCols = 0
     private horizontalOffset = 0
     private horizontalScrollbarEnabled = false
@@ -157,8 +162,8 @@ export class XTermFrontend extends Frontend {
     private noWrapIdleTimer?: ReturnType<typeof setTimeout>
     private bufferModeTimer?: ReturnType<typeof setTimeout>
     private altBufferActive = false
-    private savedNormalCursorColumn?: number
-    private pendingNormalCursorColumn?: number
+    private savedNormalCursor?: { buffer: any, row: number, column: number }
+    private frozenNormalResize?: { buffer: any, resize: any }
 
     private configService: ConfigService
     private hotkeysService: HotkeysService
@@ -179,6 +184,18 @@ export class XTermFrontend extends Frontend {
         this.themes = injector.get(ThemesService)
 
         this.noWrapApplied = this.isNoWrapEnabled()
+        this.appliedNoWrapMaxLength = this.getNoWrapColsLimit()
+        const windowsPty = process.platform === 'win32' ? {
+            backend: (this.configService.store.terminal.useConPTY ? 'conpty' : 'winpty') as 'conpty' | 'winpty',
+            buildNumber: this.configService.store.terminal.useConPTY && isWindowsBuild(WIN_BUILD_BUNDLED_CONPTY_SUPPORTED)
+                ? WIN_BUILD_CONPTY_REFLOW_SUPPORTED
+                : getWindows10Build(),
+        } : undefined
+        // Without resize reflow, output parsed before the first fit() cannot be unwrapped later,
+        // so start with the wide buffer width instead of xterm's 80-column default.
+        const initialNoWrapCols = this.noWrapApplied && !canReflowOnResize({ windowsPty })
+            ? this.getInitialNoWrapCols()
+            : undefined
         this.xterm = new Terminal({
             allowTransparency: true,
             allowProposedApi: true,
@@ -186,15 +203,16 @@ export class XTermFrontend extends Frontend {
             // Needed in no-wrap mode so xterm reflows the line under the cursor as well
             // (otherwise widening the buffer would leave that line wrapped).
             reflowCursorLine: this.noWrapApplied,
-            windowsPty: process.platform === 'win32' ? {
-                backend: this.configService.store.terminal.useConPTY ? 'conpty' : 'winpty',
-                buildNumber: this.configService.store.terminal.useConPTY && isWindowsBuild(WIN_BUILD_BUNDLED_CONPTY_SUPPORTED)
-                    ? WIN_BUILD_CONPTY_REFLOW_SUPPORTED
-                    : getWindows10Build(),
-            } : undefined,
+            windowsPty,
+            ...(initialNoWrapCols !== undefined ? { cols: initialNoWrapCols } : {}),
         })
         this.flowControl = new FlowControl(this.xterm)
         this.xtermCore = this.xterm['_core']
+        const normalBuffer = this.xtermCore?._bufferService?.buffers?.normal
+        const firstLine = normalBuffer?.lines?.get(0)
+        if (normalBuffer && firstLine) {
+            installLazyBufferLine(firstLine, normalBuffer)
+        }
 
         // xterm.js#6054 does this in _keyDown itself. Keep the workaround at
         // that boundary so Shift cannot overwrite a previous keydown's state.
@@ -231,11 +249,14 @@ export class XTermFrontend extends Frontend {
                 // Typing always brings the cursor back into view, even if the user had
                 // scrolled horizontally away from it.
                 this.revealCursorHorizontally(true)
-                this.ensureNoWrapRoomForCursor()
+                this.ensureNoWrapRoomForInput(data)
             }
         })
         this.xterm.onCursorMove(() => {
             this.revealCursorHorizontally()
+        })
+        this.xterm.onWriteParsed(() => {
+            this.scheduleNoWrapCheck()
         })
         this.xterm.onResize(({ cols, rows }) => {
             this.resize.next({ rows, columns: cols })
@@ -278,13 +299,13 @@ export class XTermFrontend extends Frontend {
 
             // Ctrl-/
             if (event.type === 'keydown' && event.key === '/' && event.ctrlKey) {
-                this.input.next(Buffer.from('\u001f', 'binary'))
+                this.emitUserInput('\u001f')
                 return false
             }
 
             // Ctrl-@
             if (event.type === 'keydown' && event.key === '@' && event.ctrlKey) {
-                this.input.next(Buffer.from('\u0000', 'binary'))
+                this.emitUserInput('\u0000')
                 return false
             }
 
@@ -330,7 +351,7 @@ export class XTermFrontend extends Frontend {
             ) {
                 const left = event.key === 'ArrowLeft'
                 const seq = this.hostApp.platform === Platform.macOS ? left ? '\x1bb' : '\x1bf' : left ? '\x1b[1;5D' : '\x1b[1;5C'
-                this.input.next(Buffer.from(seq, 'binary'))
+                this.emitUserInput(seq)
                 return false
             }
 
@@ -446,6 +467,19 @@ export class XTermFrontend extends Frontend {
         return this.dataIsUserInput
     }
 
+    override beforeUserInput (data: Buffer): void {
+        this.ensureNoWrapRoomForInput(data.toString('utf-8'))
+    }
+
+    private emitUserInput (data: string): void {
+        this.dataIsUserInput = true
+        try {
+            this.input.next(Buffer.from(data, 'binary'))
+        } finally {
+            this.dataIsUserInput = false
+        }
+    }
+
     private isNoWrapEnabled (): boolean {
         return this.configService.store.terminal.wrapLines === false
     }
@@ -460,6 +494,11 @@ export class XTermFrontend extends Frontend {
             return false
         }
         return !this.isAlternateScreenActive() || !canReflowOnResize(this.xtermCore.options)
+    }
+
+    /** Whether the active buffer uses the no-wrap cursor/reflow layout. */
+    private isNoWrapLayoutActive (): boolean {
+        return this.isNoWrapActive() || (!this.isAlternateScreenActive() && this.noWrapApplied)
     }
 
     private isAtBottom (): boolean {
@@ -501,7 +540,9 @@ export class XTermFrontend extends Frontend {
             this.platformService.displayMetricsChanged$.pipe(
                 takeUntil(this.destroyed$),
             ).subscribe(() => {
+                this.syncRendererForNoWrap(this.xterm.cols)
                 this.webGLAddon?.clearTextureAtlas()
+                this.resizeHandler()
             })
         }
 
@@ -668,6 +709,7 @@ export class XTermFrontend extends Frontend {
             this.detach(this.element)
         }
         super.destroy()
+        this.unfreezeNormalBufferResize()
         disposeWebglAddon(this.webGLAddon)
         this.xterm.dispose()
     }
@@ -739,11 +781,18 @@ export class XTermFrontend extends Frontend {
                 this.xterm.scrollToLine(targetY)
             }
         }
-        this.scheduleNoWrapCheck()
     }
 
     clear (): void {
         this.xterm.clear()
+        if (this.opened) {
+            this.trimNoWrapWidth()
+            const scrollable = this.getScrollableElement()
+            if (scrollable && this.horizontalOffset) {
+                scrollable.setScrollPosition({ scrollLeft: 0 })
+                this.applyHorizontalOffset(0)
+            }
+        }
         this.scheduleNoWrapCheck(0)
     }
 
@@ -897,28 +946,90 @@ export class XTermFrontend extends Frontend {
         return this.xtermCore?.screenElement?.offsetWidth ?? 0
     }
 
-    private getMaxNoWrapCols (): number {
+    /** Width of the visible terminal grid (excludes the overview-ruler scrollbar strip). */
+    private getViewportWidth (): number {
         const cellWidth = this.xtermCore?._renderService?.dimensions?.css?.cell?.width ?? 0
-        return computeMaxNoWrapCols(cellWidth, window.devicePixelRatio || 1)
+        const viewportCols = this.viewportCols || this.xterm.cols
+        if (cellWidth && viewportCols) {
+            return Math.round(viewportCols * cellWidth)
+        }
+        return this.element?.clientWidth ?? 0
+    }
+
+    /** Column limit configured by the user (0 = unlimited) or the hard safety bound. */
+    private getNoWrapColsLimit (): number {
+        return resolveNoWrapColsLimit(this.configService.store.terminal.wrapLinesMaxLength)
+    }
+
+    private getInitialNoWrapCols (): number {
+        const configured = Number(this.configService.store.terminal.wrapLinesMaxLength)
+        if (Number.isFinite(configured) && configured > 0) {
+            return this.getNoWrapColsLimit()
+        }
+        return FALLBACK_NOWRAP_COLS
+    }
+
+    /** Widest buffer the WebGL renderer can draw without clipping its canvas. */
+    private getWebglMaxCols (): number {
+        const cellWidth = this.xtermCore?._renderService?.dimensions?.css?.cell?.width ?? 0
+        return computeMaxNoWrapCols(
+            cellWidth,
+            window.devicePixelRatio || 1,
+            this.webglMaxViewportWidth || MAX_NOWRAP_CANVAS_PX,
+        )
     }
 
     /**
-     * Re-applies the wrap setting after it changed in the config. When no-wrap is turned off,
+     * Keeps the WebGL renderer only while its canvas fits the buffer width. Very long unwrapped
+     * lines fall back to xterm's DOM renderer, which has no canvas dimension limit.
+     * Returns true when the renderer changed (the two renderers measure cell width differently).
+     */
+    private syncRendererForNoWrap (cols: number): boolean {
+        if (!this.enableWebGL || !this.opened || this.disposed) {
+            return false
+        }
+        const needsDom = this.isNoWrapActive() && cols > this.getWebglMaxCols()
+        if (needsDom) {
+            if (!this.webglWidthSuspended) {
+                this.webglWidthSuspended = true
+                this.pendingRendererRecovery = false
+                if (this.webGLAddon) {
+                    disposeWebglAddon(this.webGLAddon)
+                    this.webGLAddon = undefined
+                    return true
+                }
+            }
+        } else if (this.webglWidthSuspended) {
+            this.webglWidthSuspended = false
+            if (!this.webGLAddon) {
+                if (this.canRecoverRenderer()) {
+                    this.pendingRendererRecovery = false
+                    return this.attachWebGLAddon()
+                }
+                this.pendingRendererRecovery = true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Re-applies the wrap settings after they changed in the config. When no-wrap is turned off,
      * `noWrapApplied` and reflowCursorLine stay set until fit() has shrunk the buffer, so xterm
      * rewraps the cursor line (instead of skipping and truncating it) and the cursor column can
      * be restored; fit() clears them once the normal layout is in place.
      */
     private applyWrapMode (): void {
         const noWrap = this.isNoWrapEnabled()
-        if (noWrap === this.noWrapApplied) {
+        const maxLength = this.getNoWrapColsLimit()
+        if (noWrap === this.noWrapApplied && (!noWrap || maxLength === this.appliedNoWrapMaxLength)) {
             return
         }
+        this.appliedNoWrapMaxLength = maxLength
         this.xterm.options.reflowCursorLine = true
         if (noWrap) {
             this.noWrapApplied = true
         } else {
             this.horizontalOffset = 0
-            this.pendingNormalCursorColumn = undefined
         }
         if (this.opened && !this.disposed) {
             this.fit()
@@ -943,6 +1054,12 @@ export class XTermFrontend extends Frontend {
         }
         const proposed = this.fitAddon.proposeDimensions()
         if (!proposed || isNaN(proposed.cols) || isNaN(proposed.rows)) {
+            if (!this.isNoWrapEnabled() && this.noWrapApplied) {
+                if (this.viewportCols > 0) {
+                    this.resizeTerminal(this.viewportCols, Math.max(1, this.xterm.rows))
+                }
+                this.finishNoWrapDisable()
+            }
             return
         }
         const viewportCols = Math.max(2, proposed.cols)
@@ -956,19 +1073,83 @@ export class XTermFrontend extends Frontend {
                 viewportCols,
                 currentCols: this.xterm.cols,
                 neededCols: measureMaxLineWidth(buffer.lines),
-                maxCols: this.getMaxNoWrapCols(),
+                maxCols: this.getNoWrapColsLimit(),
                 reflow: canReflowOnResize(this.xtermCore.options),
+                headroom: true,
             })
         }
 
+        const normal = this.xtermCore?._bufferService?.buffers?.normal
+        const normalOutOfSync = !!normal && !this.isAlternateScreenActive() &&
+            (normal._cols !== targetCols || normal._rows !== rows)
         if (this.xterm.cols !== targetCols || this.xterm.rows !== rows) {
             this.resizeTerminal(targetCols, rows)
+        } else if (normalOutOfSync) {
+            this.reconcileNormalBuffer(targetCols, rows)
+            if (this.syncRendererForNoWrap(targetCols)) {
+                this.resizeHandler()
+            }
+            this.syncHorizontalScrollbar()
         } else {
+            if (this.syncRendererForNoWrap(targetCols)) {
+                this.resizeHandler()
+            }
             this.syncHorizontalScrollbar()
         }
         if (!this.isNoWrapEnabled() && this.noWrapApplied) {
             this.finishNoWrapDisable()
         }
+    }
+
+    /**
+     * Brings the normal buffer back in sync after it was frozen while the alt screen was active
+     * and the window was resized. xterm's own resize is a no-op when the terminal dimensions
+     * already match, so the buffer has to be resized directly.
+     */
+    private reconcileNormalBuffer (cols: number, rows: number): void {
+        const normal = this.xtermCore?._bufferService?.buffers?.normal
+        if (!normal || (normal._cols === cols && normal._rows === rows)) {
+            return
+        }
+        const noWrapLayout = this.isNoWrapLayoutActive()
+        let logicalCursorColumn: number | undefined = undefined
+        let savedCursorColumn: number | undefined = undefined
+        if (noWrapLayout && cols !== normal._cols) {
+            if (!this.xterm.options.reflowCursorLine) {
+                this.xterm.options.reflowCursorLine = true
+            }
+            logicalCursorColumn = getLogicalCursorColumn(normal.lines, normal.ybase + normal.y, normal.x)
+            if (normal.savedY >= 0 && normal.savedY < normal.lines.length) {
+                savedCursorColumn = getLogicalCursorColumn(normal.lines, normal.savedY, normal.savedX)
+            }
+            if (this.xterm.hasSelection()) {
+                this.xterm.clearSelection()
+            }
+        }
+        const wasPinned = this.pinnedToBottom
+        const savedViewportY = normal.ydisp
+        normal.resize(cols, rows)
+        normal.setupTabStops(cols)
+        if (logicalCursorColumn !== undefined) {
+            this.restoreLogicalCursor(logicalCursorColumn, cols)
+        }
+        if (savedCursorColumn !== undefined && normal.lines.length) {
+            const anchor = Math.max(0, Math.min(normal.savedY, normal.lines.length - 1))
+            const located = locateLogicalCursor(normal.lines, anchor, savedCursorColumn, cols)
+            normal.savedX = located.column
+            normal.savedY = located.row
+        }
+        if (wasPinned) {
+            this.xtermCore._scrollToBottom()
+        } else {
+            const maxScroll = normal.ybase
+            const targetY = Math.min(savedViewportY, maxScroll)
+            if (normal.ydisp !== targetY) {
+                this.xterm.scrollToLine(targetY)
+            }
+        }
+        this.xtermCore._viewport?.queueSync()
+        this.xterm.refresh(0, this.xterm.rows - 1)
     }
 
     /**
@@ -978,25 +1159,54 @@ export class XTermFrontend extends Frontend {
      */
     private resizeTerminal (cols: number, rows: number): void {
         const oldCols = this.xterm.cols
-        const noWrapLayout = this.noWrapApplied || this.isNoWrapEnabled()
+        const noWrapLayout = this.isNoWrapLayoutActive()
         let logicalCursorColumn: number | undefined = undefined
+        let savedCursorColumn: number | undefined = undefined
         if (noWrapLayout && cols !== oldCols) {
             if (!this.xterm.options.reflowCursorLine) {
                 this.xterm.options.reflowCursorLine = true
             }
             const buffer = this.xtermCore._bufferService.buffer
-            logicalCursorColumn = this.pendingNormalCursorColumn
-                ?? getLogicalCursorColumn(buffer.lines, buffer.ybase + buffer.y, buffer.x)
+            logicalCursorColumn = getLogicalCursorColumn(buffer.lines, buffer.ybase + buffer.y, buffer.x)
+            if (buffer.savedY >= 0 && buffer.savedY < buffer.lines.length) {
+                savedCursorColumn = getLogicalCursorColumn(buffer.lines, buffer.savedY, buffer.savedX)
+            }
+            if (this.xterm.hasSelection()) {
+                // Reflow can move selected cells; drop the stale selection instead of leaving
+                // highlights and copied text pointing at different characters.
+                this.xterm.clearSelection()
+            }
         }
 
         const wasPinned = this.pinnedToBottom
         const savedViewportY = this.xterm.buffer.active.viewportY
 
+        // Leave WebGL before growing past its canvas limit; re-attach only after the buffer has
+        // shrunk back to a size the WebGL renderer can draw.
+        let rendererChanged = false
+        if (this.isNoWrapActive() && cols > this.getWebglMaxCols()) {
+            rendererChanged = this.syncRendererForNoWrap(cols) || rendererChanged
+        }
         this.xtermCore._renderService?.clear()
         this.xterm.resize(cols, rows)
+        rendererChanged = this.syncRendererForNoWrap(cols) || rendererChanged
+        if (rendererChanged) {
+            // DOM and WebGL measure cell width slightly differently; refit on the next frame.
+            this.resizeHandler()
+        }
 
         if (logicalCursorColumn !== undefined) {
             this.restoreLogicalCursor(logicalCursorColumn, cols)
+        }
+        if (savedCursorColumn !== undefined) {
+            const buffer = this.xtermCore._bufferService.buffer
+            if (buffer.lines.length) {
+                // xterm already adjusted savedY for rows inserted/removed above the saved line.
+                const anchor = Math.max(0, Math.min(buffer.savedY, buffer.lines.length - 1))
+                const locatedSaved = locateLogicalCursor(buffer.lines, anchor, savedCursorColumn, cols)
+                buffer.savedX = locatedSaved.column
+                buffer.savedY = locatedSaved.row
+            }
         }
 
         if (wasPinned) {
@@ -1016,18 +1226,39 @@ export class XTermFrontend extends Frontend {
     private restoreLogicalCursor (logicalColumn: number, cols: number): void {
         const buffer = this.xtermCore._bufferService.buffer
         const located = locateLogicalCursor(buffer.lines, buffer.ybase + buffer.y, logicalColumn, cols)
-        const row = located.row - buffer.ybase
-        if (row < 0 || row >= this.xterm.rows) {
-            return
+        let absoluteRow = located.row
+        let column = located.column
+        const viewportStart = buffer.ybase
+        const viewportEnd = buffer.ybase + this.xterm.rows
+        if (absoluteRow < viewportStart || absoluteRow >= viewportEnd) {
+            // The logical position is outside the active screen (a wrapped line taller than the
+            // viewport). xterm's buffer keeps the cursor inside the active screen and cannot put
+            // it in scrollback without dropping the rows below the viewport, so clamp the cursor
+            // to the visible end of that line instead of leaving xterm's stale column behind.
+            let endRow = located.row
+            while (endRow + 1 < buffer.lines.length && buffer.lines.get(endRow + 1)?.isWrapped) {
+                endRow++
+            }
+            if (endRow >= viewportStart && endRow < viewportEnd) {
+                absoluteRow = endRow
+                column = Math.min(buffer.lines.get(endRow)?.getTrimmedLength() ?? 0, cols)
+            } else {
+                absoluteRow = Math.min(Math.max(absoluteRow, viewportStart), viewportEnd - 1)
+                column = Math.min(column, cols)
+            }
         }
-        buffer.y = row
-        buffer.x = located.column
+        buffer.y = absoluteRow - buffer.ybase
+        buffer.x = column
         this.xtermCore._onCursorMove?.fire()
     }
 
     private scheduleNoWrapCheck (delay = NO_WRAP_CHECK_DELAY): void {
         if (this.disposed || !this.opened || !this.isNoWrapEnabled()) {
             return
+        }
+        if (delay === 0 && this.noWrapCheckTimer !== undefined) {
+            clearTimeout(this.noWrapCheckTimer)
+            this.noWrapCheckTimer = undefined
         }
         if (this.noWrapCheckTimer === undefined) {
             this.noWrapCheckTimer = setTimeout(() => {
@@ -1055,7 +1286,7 @@ export class XTermFrontend extends Frontend {
         const widestWrapped = measureWidestWrappedLine(lines)
 
         if (widestWrapped > currentCols) {
-            const targetCols = nextGrownCols(widestWrapped, currentCols, this.viewportCols, this.getMaxNoWrapCols())
+            const targetCols = nextGrownCols(widestWrapped, currentCols, this.viewportCols, this.getNoWrapColsLimit())
             if (targetCols > currentCols) {
                 this.resizeTerminal(targetCols, this.xterm.rows)
                 // Keep the cursor in view after unwrapping unless the user scrolled away.
@@ -1068,8 +1299,9 @@ export class XTermFrontend extends Frontend {
 
     /**
      * Once output settles, trims the buffer back to the viewport width when everything fits,
-     * or to the widest line (+1 cell) so the horizontal scrollbar does not span empty space
-     * left over from geometric growth. Lines already fit the target, so this never rewraps.
+     * or to the widest line plus 25% headroom so the horizontal scrollbar does not span empty
+     * space left over from geometric growth while leaving room for typing. Lines already fit
+     * the target, so this never rewraps.
      */
     private trimNoWrapWidth (): void {
         if (this.disposed || !this.opened || !this.isNoWrapActive()) {
@@ -1081,8 +1313,9 @@ export class XTermFrontend extends Frontend {
             viewportCols: this.viewportCols,
             currentCols,
             neededCols: measureMaxLineWidth(lines),
-            maxCols: this.getMaxNoWrapCols(),
+            maxCols: this.getNoWrapColsLimit(),
             reflow: canReflowOnResize(this.xtermCore.options),
+            headroom: true,
         })
         if (targetCols < currentCols) {
             this.resizeTerminal(targetCols, this.xterm.rows)
@@ -1090,24 +1323,145 @@ export class XTermFrontend extends Frontend {
     }
 
     /**
-     * Widens the buffer shortly before typed input reaches the right edge. xterm itself only
-     * wraps when output is written past the last column, but shells (and ConPTY in particular)
-     * redraw the input line with explicit cursor moves, which leaves no wrapped-row markers to
-     * detect; growing ahead of the cursor keeps the line unwrapped in the first place.
+     * Widens the buffer before text input reaches the right edge. xterm itself only wraps when
+     * output is written past the last column, but shells (and ConPTY in particular) redraw the
+     * input line with explicit cursor moves, which leaves no wrapped-row markers to detect;
+     * growing ahead of the input keeps the line unwrapped in the first place. Control keys,
+     * escape sequences and mouse reports do not trigger growth.
      */
-    private ensureNoWrapRoomForCursor (): void {
-        if (!this.isNoWrapActive()) {
+    private ensureNoWrapRoomForInput (data: string): void {
+        if (this.disposed || !this.opened || !this.isNoWrapActive()) {
+            return
+        }
+        let text = data
+        const pasteStart = '\x1b[200~'
+        const pasteEnd = '\x1b[201~'
+        if (text.startsWith(pasteStart)) {
+            const end = text.lastIndexOf(pasteEnd)
+            text = end >= pasteStart.length ? text.slice(pasteStart.length, end) : text.slice(pasteStart.length)
+        } else if (text.includes('\x1b')) {
+            return
+        }
+        let hasPrintable = false
+        for (let i = 0; i < text.length; i++) {
+            const code = text.charCodeAt(i)
+            if (code >= 0x20 && code !== 0x7F) {
+                hasPrintable = true
+                break
+            }
+        }
+        if (!hasPrintable) {
+            return
+        }
+        const cursorX = this.xterm.buffer.active.cursorX
+        const lines = text.split(/\r\n|\r|\n/)
+        let needed = 0
+        for (let i = 0; i < lines.length; i++) {
+            const start = i === 0 ? cursorX : 0
+            needed = Math.max(needed, start + this.getInputCellWidth(lines[i]))
+        }
+        if (needed > 0) {
+            this.ensureNoWrapRoomForCols(needed + 1)
+        }
+    }
+
+    /** Terminal cell width of text, accounting for wide characters, combining marks and tabs. */
+    private getInputCellWidth (text: string): number {
+        const unicode = this.xtermCore?.unicodeService
+        let column = 0
+        for (let i = 0; i < text.length;) {
+            const code = text.charCodeAt(i)
+            if (code === 9) {
+                column = (Math.floor(column / 8) + 1) * 8
+                i++
+            } else if (code < 0x20 || code === 0x7F) {
+                i++
+            } else {
+                const cp = text.codePointAt(i) ?? code
+                column += unicode?.wcwidth ? unicode.wcwidth(cp) : 1
+                i += cp > 0xFFFF ? 2 : 1
+            }
+        }
+        return column
+    }
+
+    private ensureNoWrapRoomForCols (neededWidth: number): void {
+        if (this.disposed || !this.opened || !this.isNoWrapActive() || !this.viewportCols) {
             return
         }
         const cols = this.xterm.cols
         const margin = Math.min(8, Math.max(1, Math.floor(cols * 0.1)))
-        if (this.xterm.buffer.active.cursorX < cols - margin) {
+        const needed = neededWidth + margin
+        if (needed <= cols) {
             return
         }
-        const targetCols = nextGrownCols(cols + 1, cols, this.viewportCols, this.getMaxNoWrapCols())
+        const targetCols = nextGrownCols(needed, cols, this.viewportCols, this.getNoWrapColsLimit())
         if (targetCols > cols) {
             this.resizeTerminal(targetCols, this.xterm.rows)
             this.revealCursorHorizontally(true)
+            // The PTY must know the wider size before it receives the input that triggered this.
+            this.urgentResize.next({ rows: this.xterm.rows, columns: this.xterm.cols })
+        }
+    }
+
+    /**
+     * Freezes the normal buffer while the alt screen is active. xterm resizes both buffers on
+     * every resize; narrowing a wide normal buffer just to run a full-screen app would reflow
+     * the entire scrollback (and can even trim old lines), so keep it untouched until return.
+     */
+    private freezeNormalBufferResize (): void {
+        const normal = this.xtermCore?._bufferService?.buffers?.normal
+        if (!normal || this.frozenNormalResize?.buffer === normal) {
+            return
+        }
+        this.unfreezeNormalBufferResize()
+        this.frozenNormalResize = { buffer: normal, resize: normal.resize }
+        normal.resize = () => false
+    }
+
+    private unfreezeNormalBufferResize (): void {
+        if (!this.frozenNormalResize) {
+            return
+        }
+        this.frozenNormalResize.buffer.resize = this.frozenNormalResize.resize
+        this.frozenNormalResize = undefined
+    }
+
+    private prepareAltScreen (): void {
+        if (!this.isNoWrapEnabled() || !canReflowOnResize(this.xtermCore.options)) {
+            return
+        }
+        const normal = this.xtermCore._bufferService.buffers.normal
+        if (normal.lines.length) {
+            const row = normal.ybase + normal.y
+            this.savedNormalCursor = {
+                buffer: normal,
+                row,
+                column: getLogicalCursorColumn(normal.lines, row, normal.x),
+            }
+        }
+        this.freezeNormalBufferResize()
+    }
+
+    private finishAltScreen (): void {
+        // Only unfreeze here: this runs synchronously inside xterm's activateNormalBuffer(),
+        // before DECSET 1049's restoreCursor() has executed. The saved normal cursor is restored
+        // in applyBufferMode() after the parser finishes the switch.
+        this.unfreezeNormalBufferResize()
+    }
+
+    private restoreNormalCursor (saved: { buffer: any, row: number, column: number }): void {
+        const normal = this.xtermCore?._bufferService?.buffers?.normal
+        if (!normal || normal !== saved.buffer || !normal.lines.length) {
+            return
+        }
+        const cols = normal._cols || this.xterm.cols
+        const row = Math.max(0, Math.min(saved.row, normal.lines.length - 1))
+        const located = locateLogicalCursor(normal.lines, row, saved.column, cols)
+        const y = located.row - normal.ybase
+        if (y >= 0 && y < normal._rows) {
+            normal.x = located.column
+            normal.y = y
         }
     }
 
@@ -1117,6 +1471,11 @@ export class XTermFrontend extends Frontend {
             return
         }
         this.altBufferActive = altBufferActive
+        if (altBufferActive) {
+            this.prepareAltScreen()
+        } else {
+            this.finishAltScreen()
+        }
         if (this.bufferModeTimer !== undefined) {
             return
         }
@@ -1127,25 +1486,23 @@ export class XTermFrontend extends Frontend {
     }
 
     private applyBufferMode (): void {
-        if (this.disposed || !this.opened || !this.isNoWrapEnabled()) {
+        if (this.disposed || !this.opened) {
             return
         }
-        const reflow = canReflowOnResize(this.xtermCore.options)
         if (this.isAlternateScreenActive()) {
-            if (reflow) {
-                // Resizing while the alt screen is active also reflows the normal buffer, which
-                // loses the normal cursor's column; remember it so it can be restored on return.
-                const normal = this.xtermCore._bufferService.buffers.normal
-                this.savedNormalCursorColumn = normal.lines.length
-                    ? getLogicalCursorColumn(normal.lines, normal.ybase + normal.y, normal.x)
-                    : undefined
-                this.fit()
+            if (!this.isNoWrapEnabled()) {
+                return
             }
-        } else {
-            this.pendingNormalCursorColumn = this.savedNormalCursorColumn
-            this.savedNormalCursorColumn = undefined
+            // The normal buffer is frozen, so fit() only narrows the alt buffer to the viewport.
             this.fit()
-            this.pendingNormalCursorColumn = undefined
+        } else {
+            this.unfreezeNormalBufferResize()
+            const saved = this.savedNormalCursor
+            this.savedNormalCursor = undefined
+            if (saved) {
+                this.restoreNormalCursor(saved)
+            }
+            this.fit()
         }
         this.scheduleNoWrapCheck()
     }
@@ -1157,7 +1514,8 @@ export class XTermFrontend extends Frontend {
             return
         }
         const noWrap = this.isNoWrapActive()
-        const viewportWidth = host.clientWidth
+        const hostWidth = host.clientWidth
+        const viewportWidth = this.getViewportWidth() || hostWidth
         const contentWidth = this.getContentWidth()
 
         if (noWrap !== this.horizontalScrollbarEnabled) {
@@ -1166,13 +1524,16 @@ export class XTermFrontend extends Frontend {
         }
 
         if (!noWrap) {
-            scrollable.setScrollDimensions({ width: viewportWidth, scrollWidth: viewportWidth })
+            scrollable.setScrollDimensions({ width: hostWidth, scrollWidth: hostWidth })
             this.horizontalOffset = 0
             this.applyHorizontalOffset(0)
             return
         }
 
-        scrollable.setScrollDimensions({ width: viewportWidth, scrollWidth: Math.max(viewportWidth, contentWidth) })
+        // Keep the scrollable track at the host width, but make the maximum offset stop at the
+        // visible grid width so the last columns are not hidden under the overview ruler.
+        const extraWidth = Math.max(0, hostWidth - viewportWidth)
+        scrollable.setScrollDimensions({ width: hostWidth, scrollWidth: Math.max(hostWidth, contentWidth + extraWidth) })
         const maxOffset = Math.max(0, contentWidth - viewportWidth)
         const targetOffset = Math.max(0, Math.min(this.horizontalOffset, maxOffset))
         const position = scrollable.getScrollPosition?.()
@@ -1206,18 +1567,21 @@ export class XTermFrontend extends Frontend {
 
     private updateHorizontalFollow (): void {
         const cellWidth = this.xtermCore?._renderService?.dimensions?.css?.cell?.width ?? 0
-        const viewportWidth = this.element?.clientWidth ?? 0
+        const viewportWidth = this.getViewportWidth()
         if (!this.isNoWrapActive() || !cellWidth || !viewportWidth) {
             this.horizontalFollow = true
             return
         }
-        const cursorLeft = this.xterm.buffer.active.cursorX * cellWidth
+        const buffer = this.xterm.buffer.active
+        const cursorLine = buffer.getLine(buffer.baseY + buffer.cursorY)
+        const cursorCells = Math.max(1, cursorLine?.getCell(buffer.cursorX)?.getWidth() ?? 1)
+        const cursorLeft = buffer.cursorX * cellWidth
         const viewLeft = this.horizontalOffset
         const viewRight = viewLeft + viewportWidth
         // Follow the cursor again once it is inside the visible window (e.g. after the user
         // scrolled back to it). While the cursor is out of view, output does not move the
         // viewport, so a user reading an earlier column is not yanked away.
-        this.horizontalFollow = cursorLeft >= viewLeft - 0.5 && cursorLeft + cellWidth <= viewRight + 0.5
+        this.horizontalFollow = cursorLeft >= viewLeft - 0.5 && cursorLeft + cellWidth * cursorCells <= viewRight + 0.5
     }
 
     /**
@@ -1230,18 +1594,19 @@ export class XTermFrontend extends Frontend {
         }
         const scrollable = this.getScrollableElement()
         const cellWidth = this.xtermCore?._renderService?.dimensions?.css?.cell?.width ?? 0
-        const viewportWidth = this.element.clientWidth
+        const viewportWidth = this.getViewportWidth()
         if (!scrollable || !cellWidth || !viewportWidth) {
             return
         }
-        const cursorLeft = this.xterm.buffer.active.cursorX * cellWidth
-        const cursorRight = cursorLeft + cellWidth
+        const buffer = this.xterm.buffer.active
+        const cursorLine = buffer.getLine(buffer.baseY + buffer.cursorY)
+        const cursorCells = Math.max(1, cursorLine?.getCell(buffer.cursorX)?.getWidth() ?? 1)
+        const cursorLeft = buffer.cursorX * cellWidth
+        const cursorRight = cursorLeft + cellWidth * cursorCells
         const viewLeft = this.horizontalOffset
         const viewRight = viewLeft + viewportWidth
         if (cursorLeft >= viewLeft - 0.5 && cursorRight <= viewRight + 0.5) {
-            if (force) {
-                this.horizontalFollow = true
-            }
+            this.horizontalFollow = true
             return
         }
         if (force) {
@@ -1263,6 +1628,46 @@ export class XTermFrontend extends Frontend {
         scrollable.setScrollPosition({ scrollLeft: target })
         if (Math.abs(this.horizontalOffset - target) > 0.5) {
             this.applyHorizontalOffset(target)
+        }
+    }
+
+    /** Scrolls a buffer column into view (e.g. a search match) without forcing cursor follow. */
+    private revealColumnHorizontally (column: number): void {
+        if (this.disposed || !this.opened || !this.isNoWrapActive() || !this.element) {
+            return
+        }
+        const scrollable = this.getScrollableElement()
+        const cellWidth = this.xtermCore?._renderService?.dimensions?.css?.cell?.width ?? 0
+        const viewportWidth = this.getViewportWidth()
+        if (!scrollable || !cellWidth || !viewportWidth) {
+            return
+        }
+        const left = column * cellWidth
+        const right = left + cellWidth
+        const viewLeft = this.horizontalOffset
+        const viewRight = viewLeft + viewportWidth
+        if (left >= viewLeft - 0.5 && right <= viewRight + 0.5) {
+            return
+        }
+        let target = viewLeft
+        if (right > viewRight) {
+            target = right - viewportWidth
+        } else if (left < viewLeft) {
+            const margin = Math.min(16, Math.floor(viewportWidth / cellWidth / 4)) * cellWidth
+            target = Math.max(0, left - margin)
+        }
+        const maxOffset = Math.max(0, this.getContentWidth() - viewportWidth)
+        target = Math.max(0, Math.min(target, maxOffset))
+        scrollable.setScrollPosition({ scrollLeft: target })
+        if (Math.abs(this.horizontalOffset - target) > 0.5) {
+            this.applyHorizontalOffset(target)
+        }
+    }
+
+    private revealSelectionHorizontally (): void {
+        const position = this.xterm.getSelectionPosition()
+        if (position) {
+            this.revealColumnHorizontally(position.start.x)
         }
     }
 
@@ -1295,18 +1700,26 @@ export class XTermFrontend extends Frontend {
         if (this.copyOnSelect) {
             this.preventNextOnSelectionChangeEvent = true
         }
-        return this.wrapSearchResult(
+        const state = this.wrapSearchResult(
             this.search.findNext(term, this.getSearchOptions(searchOptions)),
         )
+        if (state.resultCount > 0) {
+            this.revealSelectionHorizontally()
+        }
+        return state
     }
 
     findPrevious (term: string, searchOptions?: SearchOptions): SearchState {
         if (this.copyOnSelect) {
             this.preventNextOnSelectionChangeEvent = true
         }
-        return this.wrapSearchResult(
+        const state = this.wrapSearchResult(
             this.search.findPrevious(term, this.getSearchOptions(searchOptions)),
         )
+        if (state.resultCount > 0) {
+            this.revealSelectionHorizontally()
+        }
+        return state
     }
 
     cancelSearch (): void {
@@ -1324,7 +1737,6 @@ export class XTermFrontend extends Frontend {
 
     restoreState (state: string): void {
         this.xterm.write(state)
-        this.scheduleNoWrapCheck()
     }
 
     supportsBracketedPaste (): boolean {
@@ -1358,25 +1770,53 @@ export class XTermFrontend extends Frontend {
         // unset. Treat a WebGL frontend that has lost its addon as needing
         // recovery too, so a shown-but-blank pane always gets its context back
         // instead of relying on a manual window resize.
-        if (this.pendingRendererRecovery || this.enableWebGL && !this.webGLAddon) {
+        const rendererChanged = this.syncRendererForNoWrap(this.xterm.cols)
+        if (rendererChanged) {
+            this.resizeHandler()
+        }
+        if (this.pendingRendererRecovery || this.enableWebGL && !this.webGLAddon && !this.webglWidthSuspended) {
             this.pendingRendererRecovery = true
             this.recoverRenderer()
-        } else {
+            if (!this.webGLAddon && !this.webglWidthSuspended) {
+                this.redraw()
+            }
+        } else if (!rendererChanged) {
             // The pane is shown with a live renderer, so any earlier transient
-            // losses shouldn't count against a future recovery — reset the budget
+            // losses shouldn't count against a future recovery - reset the budget
             // to avoid permanently downgrading the pane to the DOM renderer.
             this.rendererRecoveryAttempts = 0
             this.redraw()
         }
     }
 
-    private attachWebGLAddon (): void {
-        const addon = new WebglAddon()
-        // xterm fires this when the GPU drops the canvas context (driver reset,
-        // backgrounded app, too many live contexts).
-        addon.onContextLoss(() => this.onWebGLContextLoss())
-        this.xterm.loadAddon(addon)
-        this.webGLAddon = addon
+    private attachWebGLAddon (): boolean {
+        let addon: WebglAddon | undefined = undefined
+        try {
+            addon = new WebglAddon()
+            // xterm fires this when the GPU drops the canvas context (driver reset,
+            // backgrounded app, too many live contexts).
+            addon.onContextLoss(() => this.onWebGLContextLoss())
+            this.xterm.loadAddon(addon)
+            const gl = (addon as any)._renderer?._gl
+            const maxViewport = gl?.getParameter(gl.MAX_VIEWPORT_DIMS)
+            const maxTexture = gl?.getParameter(gl.MAX_TEXTURE_SIZE)
+            if (maxViewport?.[0] > 0) {
+                this.webglMaxViewportWidth = Math.min(
+                    maxViewport[0],
+                    maxTexture > 0 ? maxTexture : maxViewport[0],
+                    65535,
+                )
+            }
+            this.webGLAddon = addon
+            return true
+        } catch (e) {
+            if (addon && this.webGLAddon !== addon) {
+                disposeWebglAddon(addon)
+            }
+            this.webGLAddon = undefined
+            console.warn('Could not attach WebGL renderer', e)
+            return false
+        }
     }
 
     private onWebGLContextLoss (): void {
@@ -1392,7 +1832,7 @@ export class XTermFrontend extends Frontend {
      * tab is hidden and is retried on reactivation or window focus.
      */
     private recoverRenderer (): void {
-        if (!this.pendingRendererRecovery || !this.canRecoverRenderer()) {
+        if (!this.pendingRendererRecovery || this.webglWidthSuspended || !this.canRecoverRenderer()) {
             return
         }
         this.pendingRendererRecovery = false
@@ -1412,7 +1852,7 @@ export class XTermFrontend extends Frontend {
         const renderService = this.xtermCore._renderService
         renderService?.clear()
         // handleResize() alone is a no-op when cols/rows are unchanged
-        // resizeHandler() runs a real fitAddon.fit() and an
+        // resizeHandler() runs a real fit() and an
         // explicit _renderRows(), forcing a full repaint
         this.resizeHandler()
         renderService?.handleResize(this.xterm.cols, this.xterm.rows)
