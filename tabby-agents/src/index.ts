@@ -7,7 +7,7 @@ import TabbyCorePlugin, { AppService, ConfigProvider, ConfigService, HotkeyDescr
 import { SettingsTabProvider } from 'tabby-settings'
 import { BaseTerminalTabComponent, TerminalDecorator } from 'tabby-terminal'
 import { AgentTracker } from './tracker'
-import { MANIFESTS } from './manifests'
+import { MANIFESTS, safeColor } from './manifests'
 import { AgentsUI } from './ui'
 import { ChangesTabComponent } from './changes'
 import { AgentsPanelComponent } from './panel'
@@ -94,8 +94,8 @@ class AgentsToolbarProvider extends ToolbarButtonProvider {
     private updateCounter (): void {
         const colors = this.config.store.agents.colors
         const html = (['blocked', 'done', 'working'] as const)
-            .map(s => this.ui.count(s) ? `<span style="color:${colors[s]}">${this.ui.count(s)}</span>` : '')
-            .filter(Boolean).join(' ') || (this.tracker.agents.length ? `<span style="opacity:.6">${this.tracker.agents.length}</span>` : '')
+            .map(s => this.ui.count(s) ? `<span style="color:${safeColor(colors[s]) ?? 'inherit'}">${Number(this.ui.count(s))}</span>` : '')
+            .filter(Boolean).join(' ') || (this.tracker.agents.length ? `<span style="opacity:.6">${Number(this.tracker.agents.length)}</span>` : '')
         document.querySelectorAll(`.${COUNTER_CLASS}`).forEach(el => { el.innerHTML = html })
     }
 }

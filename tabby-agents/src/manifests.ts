@@ -27,10 +27,19 @@ export const ICON_STYLE = `
     profile-icon:has(svg.${ICON_CLASS}), .icon:has(> svg.${ICON_CLASS}) { flex: none !important; min-width: 16px !important; width: auto !important; }
 `
 
-/** Agent logo, with a status dot when a color is given */
-export function agentIcon (m: AgentManifest, color?: string): string {
-    const badge = color ? `<circle cx="19" cy="19" r="5" fill="${color}" stroke="#1e1e1e" stroke-width="1.5"/>` : ''
-    return `<svg class="${ICON_CLASS}" viewBox="0 0 24 24" width="16" height="16" style="width:16px;height:16px;min-width:16px;flex:none;vertical-align:-3px">${m.logo}${badge}</svg>`
+const FALLBACK_LOGO = ROBOT('#8b949e')
+
+/**
+ * A CSS hex color (#rgb, #rgba, #rrggbb, #rrggbbaa) rebuilt from its parsed digits,
+ * or undefined. Colors come from user config and end up in HTML, so nothing from
+ * the input string is passed through as-is.
+ */
+export function safeColor (color?: string|null): string|undefined {
+    const match = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color ?? '')
+    if (!match) {
+        return undefined
+    }
+    return '#' + Array.from(match[1], d => parseInt(d, 16).toString(16)).join('')
 }
 
 export const MANIFESTS: AgentManifest[] = [
@@ -88,8 +97,20 @@ export const MANIFESTS: AgentManifest[] = [
     },
 ]
 
+/** Logo markup for an agent, only ever taken from the built-in manifests */
+function logoFor (id: string): string {
+    return MANIFESTS.find(x => x.id === id)?.logo ?? FALLBACK_LOGO
+}
+
+/** Agent logo, with a status dot when a valid color is given */
+export function agentIcon (m: AgentManifest, color?: string): string {
+    const dot = safeColor(color)
+    const badge = dot ? `<circle cx="19" cy="19" r="5" fill="${dot}" stroke="#1e1e1e" stroke-width="1.5"/>` : ''
+    return `<svg class="${ICON_CLASS}" viewBox="0 0 24 24" width="16" height="16" style="width:16px;height:16px;min-width:16px;flex:none;vertical-align:-3px">${logoFor(m.id)}${badge}</svg>`
+}
+
 export function findManifest (id: string): AgentManifest {
-    return MANIFESTS.find(m => m.id === id) ?? { id, name: id, logo: ROBOT('#8b949e') }
+    return MANIFESTS.find(m => m.id === id) ?? { id, name: id, logo: FALLBACK_LOGO }
 }
 
 /** One of our logos, e.g. left in a tab Tabby restored from a previous session */
