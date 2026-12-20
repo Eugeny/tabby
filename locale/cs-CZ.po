@@ -747,6 +747,14 @@ msgstr "Povolit"
 msgid "Enable analytics"
 msgstr "Povolit analytiky"
 
+#: locale/tmp-html/tabby-settings/src/components/settingsTab.component.html
+msgid "Enable crash reporting"
+msgstr "Povolit hlášení pádů"
+
+#: locale/tmp-html/tabby-settings/src/components/settingsTab.component.html
+msgid "Sends crash dumps and error reports to the Tabby developers (Sentry)."
+msgstr "Odesílá výpisy pádů a hlášení chyb vývojářům Tabby (Sentry)."
+
 #: locale/tmp-html/tabby-settings/src/components/settingsTab.component.html:87
 msgid "Enable animations"
 msgstr "Povolit animace"

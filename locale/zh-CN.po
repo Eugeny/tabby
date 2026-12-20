@@ -747,6 +747,14 @@ msgstr "启用"
 msgid "Enable analytics"
 msgstr "启用分析"
 
+#: locale/tmp-html/tabby-settings/src/components/settingsTab.component.html
+msgid "Enable crash reporting"
+msgstr "启用崩溃报告"
+
+#: locale/tmp-html/tabby-settings/src/components/settingsTab.component.html
+msgid "Sends crash dumps and error reports to the Tabby developers (Sentry)."
+msgstr "将崩溃转储和错误报告发送给 Tabby 开发者 (Sentry)。"
+
 #: locale/tmp-html/tabby-settings/src/components/settingsTab.component.html:87
 msgid "Enable animations"
 msgstr "开启动画效果"

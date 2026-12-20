@@ -13,7 +13,6 @@ process.env.TABBY_PLUGINS ??= ''
 process.env.TABBY_CONFIG_DIRECTORY ??= app.getPath('userData')
 
 process.setSourceMapsEnabled(true)
-import './sentry'
 import './lru'
 import { parseArgs } from './cli'
 import { Application } from './app'
@@ -37,6 +36,10 @@ try {
 } catch (err) {
     dialog.showErrorBox('Could not read config', err.message)
     app.exit(1)
+}
+
+if (configStore.enableCrashReporting ?? true) {
+    require('./sentry')
 }
 
 process.mainModule = module

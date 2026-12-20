@@ -41,6 +41,7 @@ profileDefaults:
     disableDynamicTitle: true
 recoverTabs: true
 enableAnalytics: true
+enableCrashReporting: true
 enableWelcomeTab: true
 electronFlags: []
 enableAutomaticUpdates: true

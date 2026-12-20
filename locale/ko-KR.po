@@ -747,6 +747,14 @@ msgstr "활성화"
 msgid "Enable analytics"
 msgstr "통계 전송 허용"
 
+#: locale/tmp-html/tabby-settings/src/components/settingsTab.component.html
+msgid "Enable crash reporting"
+msgstr "충돌 보고 사용"
+
+#: locale/tmp-html/tabby-settings/src/components/settingsTab.component.html
+msgid "Sends crash dumps and error reports to the Tabby developers (Sentry)."
+msgstr "충돌 덤프와 오류 보고서를 Tabby 개발자(Sentry)에게 보냅니다."
+
 #: locale/tmp-html/tabby-settings/src/components/settingsTab.component.html:87
 msgid "Enable animations"
 msgstr "애니메이션 활성화"
