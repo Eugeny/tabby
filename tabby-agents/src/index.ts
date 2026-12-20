@@ -31,8 +31,8 @@ class AgentsConfigProvider extends ConfigProvider {
             reviewCommand: '',
             /** Source control safety check in seconds (the file watcher does the real work); 0 turns it off */
             scmPollSeconds: 30,
-            /** After a commit in the source control panel: ask, always or never sync (pull, then push) */
-            syncAfterCommit: 'ask',
+            /** After a commit in the source control panel: ask, always or never sync (pull, then push); never leaves it to the Sync button */
+            syncAfterCommit: 'never',
             /** Minutes between background fetches of the panel's repositories, so the behind count is current; 0 turns it off */
             autoFetchMinutes: 3,
             tabIconsEnabled: false,
