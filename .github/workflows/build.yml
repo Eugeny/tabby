@@ -400,11 +400,8 @@ jobs:
     - name: Download Visual C++ Redistributable
       shell: bash
       run: |
-        if [ "$ARCH" = "arm64" ]; then
-          curl -sSL -o build/vc_redist.exe "https://aka.ms/vs/17/release/vc_redist.arm64.exe"
-        else
-          curl -sSL -o build/vc_redist.exe "https://aka.ms/vs/17/release/vc_redist.x64.exe"
-        fi
+        curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 \
+          -o build/vc_redist.exe "https://aka.ms/vs/17/release/vc_redist.${ARCH}.exe"
         ls -la build/vc_redist.exe
     - name: Build UAC helper
       shell: powershell
