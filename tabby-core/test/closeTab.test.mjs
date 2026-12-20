@@ -191,15 +191,18 @@ test('a split tab counts as confirmed once any of its panes has asked', async ()
 })
 
 const Header = loadMethods('../src/components/tabHeader.component.ts', 'TabHeaderComponent', [
-    'isCloseButtonHidden', 'onCloseButtonClick', 'onDoubleClick', 'onMouseDown', 'isOnCloseButton',
+    'areButtonsHidden', 'onOptionsButtonClick', 'onCloseButtonClick', 'isButtonClickIgnored', 'onDoubleClick', 'onMouseDown', 'isOnCloseButton',
 ], { HostListener: () => () => undefined, pressedCloseButton: null })
 
+const CLICK_X = { title: 60, options: 157, close: 183 }
+
 function tabBar (terminal, names) {
-    const bar = { closed: [], renamed: [], headers: {} }
+    const bar = { closed: [], renamed: [], menus: [], animating: false, headers: {} }
     for (const name of names) {
         bar.headers[name] = Object.assign(new Header(), {
             tab: name, active: false, config: { store: { terminal } },
             closeButton: { nativeElement: { getBoundingClientRect: () => ({ left: 170, right: 196, top: 6, bottom: 32 }) } },
+            onContextMenu: () => bar.menus.push(name),
             app: {
                 renameTab: tab => bar.renamed.push(tab),
                 closeTab: (tab, checkCanClose) => { assert.equal(checkCanClose, true); bar.closed.push(tab) },
@@ -207,13 +210,14 @@ function tabBar (terminal, names) {
         })
     }
     bar.select = name => Object.values(bar.headers).forEach(x => { x.active = x.tab === name })
-    /** One click of a click sequence, on the place of the close button or on the title */
-    bar.click = (name, detail, where = 'button') => {
+    /** One click of a click sequence, on the place of one of the buttons or on the title */
+    bar.click = (name, detail, where = 'close') => {
         const h = bar.headers[name]
-        const event = { detail, which: 1, clientX: where === 'button' ? 183 : 60, clientY: 19, stopPropagation: () => undefined }
+        const event = { detail, which: 1, clientX: CLICK_X[where], clientY: 19, stopPropagation: () => undefined }
         h.onMouseDown(event)
-        if (where === 'button' && !h.isCloseButtonHidden) {
-            h.onCloseButtonClick(event)
+        // A hidden button gets no clicks, unless the theme is still animating it
+        if (where !== 'title' && (!h.areButtonsHidden || bar.animating)) {
+            where === 'close' ? h.onCloseButtonClick(event) : h.onOptionsButtonClick(event)
         }
         bar.select(name)
         if (detail === 2) {
@@ -226,9 +230,34 @@ function tabBar (terminal, names) {
 const HIDE = { hideCloseButtonOnInactiveTabs: true, doubleClickClosesInactiveTabs: false }
 const HIDE_AND_DOUBLE_CLICK = { hideCloseButtonOnInactiveTabs: true, doubleClickClosesInactiveTabs: true }
 
-test('the close button is hidden on inactive tabs only, and only if that is turned on', () => {
-    const hidden = (terminal, active) => Object.assign(tabBar(terminal, ['a']).headers.a, { active }).isCloseButtonHidden
+test('the buttons are hidden on inactive tabs only, and only if that is turned on', () => {
+    const hidden = (terminal, active) => Object.assign(tabBar(terminal, ['a']).headers.a, { active }).areButtonsHidden
     assert.deepEqual([hidden({}, false), hidden({}, true), hidden(HIDE, false), hidden(HIDE, true)], [undefined, false, true, false])
+})
+
+test('a hidden button that still gets clicks only selects the tab', () => {
+    for (const where of ['close', 'options']) {
+        const bar = tabBar(HIDE, ['a', 'b'])
+        bar.animating = true
+        bar.select('b')
+        bar.click('a', 1, where)
+        assert.equal(bar.headers.a.active, true)
+        assert.deepEqual([bar.closed, bar.menus], [[], []])
+    }
+})
+
+test('a double click where the options button is hidden renames the tab and does not open its menu', () => {
+    for (const terminal of [HIDE, HIDE_AND_DOUBLE_CLICK]) {
+        const bar = tabBar(terminal, ['a', 'b'])
+        bar.select('b')
+        bar.click('a', 1, 'options')
+        bar.click('a', 2, 'options')
+        assert.deepEqual([bar.menus, bar.closed, bar.renamed], [[], [], ['a']])
+
+        // A separate click presses the button, now that it can be seen
+        bar.click('a', 1, 'options')
+        assert.deepEqual(bar.menus, ['a'])
+    }
 })
 
 test('a double click where the close button is hidden renames the tab', () => {
@@ -245,17 +274,19 @@ test('a double click where the close button is hidden renames the tab', () => {
 })
 
 test('or closes it, if that is turned on', () => {
-    const bar = tabBar(HIDE_AND_DOUBLE_CLICK, ['a', 'b'])
-    bar.select('b')
-    bar.click('a', 1)
-    assert.deepEqual(bar.closed, [])
-    bar.click('a', 2)
-    assert.deepEqual([bar.closed, bar.renamed], [['a'], []])
+    for (const animating of [false, true]) {
+        const bar = Object.assign(tabBar(HIDE_AND_DOUBLE_CLICK, ['a', 'b']), { animating })
+        bar.select('b')
+        bar.click('a', 1)
+        assert.deepEqual(bar.closed, [])
+        bar.click('a', 2)
+        assert.deepEqual([bar.closed, bar.renamed], [['a'], []])
+    }
 })
 
 test('a double click on a visible close button closes one tab, not the next one that moves into its place', () => {
-    // The second click lands on the next tab: on its title while it is still moving, or on its close button
-    for (const where of ['title', 'button']) {
+    // The second click lands on the next tab: on its title while it is still moving, or on one of its buttons
+    for (const where of ['title', 'options', 'close']) {
         for (const [terminal, renamed] of [[HIDE, ['b']], [HIDE_AND_DOUBLE_CLICK, []]]) {
             const bar = tabBar(terminal, ['a', 'b'])
             bar.click('b', 1)
@@ -264,7 +295,7 @@ test('a double click on a visible close button closes one tab, not the next one 
             assert.deepEqual(bar.closed, ['a'])
             bar.select('b')
             bar.click('b', 2, where)
-            assert.deepEqual([bar.closed, bar.renamed], [['a'], renamed])
+            assert.deepEqual([bar.closed, bar.renamed, bar.menus], [['a'], renamed, []])
         }
     }
 })
@@ -281,12 +312,15 @@ test('a double click on the title always renames', () => {
     }
 })
 
-test('double clicks work as before while the close button is not hidden', () => {
+test('clicks and double clicks work as before while the buttons are not hidden', () => {
     for (const doubleClickClosesInactiveTabs of [false, true]) {
         const bar = tabBar({ hideCloseButtonOnInactiveTabs: false, doubleClickClosesInactiveTabs }, ['a', 'b'])
         bar.select('b')
         bar.click('a', 1)
         bar.click('a', 2)
-        assert.deepEqual([bar.closed, bar.renamed], [['a', 'a'], ['a']])
+        assert.deepEqual([bar.closed, bar.renamed, bar.menus], [['a', 'a'], ['a'], []])
+        bar.click('b', 1, 'options')
+        bar.click('b', 2, 'options')
+        assert.deepEqual([bar.closed, bar.renamed, bar.menus], [['a', 'a'], ['a', 'b'], ['b', 'b']])
     }
 })

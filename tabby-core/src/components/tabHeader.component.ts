@@ -89,17 +89,21 @@ export class TabHeaderComponent extends BaseComponent {
         return `color-mix(in srgb, ${this.tab.color} 20%, var(--body-bg))`
     }
 
-    /** The hidden button keeps its place, so that nothing moves under the cursor once the tab is selected */
-    get isCloseButtonHidden (): boolean {
+    /** The hidden buttons keep their place, so that nothing moves under the cursor once the tab is selected */
+    get areButtonsHidden (): boolean {
         return !this.active && this.config.store.terminal.hideCloseButtonOnInactiveTabs
     }
 
-    onCloseButtonClick ($event: MouseEvent): void {
-        // The first click of a double click may have selected the tab and revealed the button
-        if ($event.detail > 1 && this.config.store.terminal.hideCloseButtonOnInactiveTabs) {
-            return
+    onOptionsButtonClick ($event: MouseEvent): void {
+        if (!this.isButtonClickIgnored($event)) {
+            this.onContextMenu($event)
         }
-        this.app.closeTab(this.tab, true)
+    }
+
+    onCloseButtonClick ($event: MouseEvent): void {
+        if (!this.isButtonClickIgnored($event)) {
+            this.app.closeTab(this.tab, true)
+        }
     }
 
     @HostListener('dblclick', ['$event']) onDoubleClick ($event: MouseEvent): void {
@@ -117,7 +121,7 @@ export class TabHeaderComponent extends BaseComponent {
 
     @HostListener('mousedown', ['$event']) async onMouseDown ($event: MouseEvent) {
         if ($event.detail === 1) {
-            pressedCloseButton = this.isOnCloseButton($event) ? { tab: this.tab, hidden: this.isCloseButtonHidden } : null
+            pressedCloseButton = this.isOnCloseButton($event) ? { tab: this.tab, hidden: this.areButtonsHidden } : null
         }
         if ($event.which === 2) {
             $event.preventDefault()
@@ -133,6 +137,16 @@ export class TabHeaderComponent extends BaseComponent {
     @HostListener('contextmenu', ['$event']) async onContextMenu ($event: MouseEvent) {
         $event.preventDefault()
         this.platform.popupContextMenu(await this.buildContextMenu(), $event)
+    }
+
+    /** A click that should only select the tab, even though it has reached one of the buttons */
+    private isButtonClickIgnored ($event: MouseEvent): boolean {
+        // The theme animates the buttons, so they still get clicks for a moment after the tab is deselected
+        if (this.areButtonsHidden) {
+            return true
+        }
+        // The first click of a double click may have selected the tab and revealed the button
+        return $event.detail > 1 && this.config.store.terminal.hideCloseButtonOnInactiveTabs
     }
 
     /** A hidden button gets no events of its own */
