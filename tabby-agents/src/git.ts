@@ -210,18 +210,33 @@ export async function pushRemote (repo: Repo): Promise<string|null> {
  */
 const NETWORK: GitOptions = { env: { GIT_TERMINAL_PROMPT: '0' }, timeout: 120_000 }
 
+/** git's message when it needed a password it was not allowed to ask for, explained with what to do */
+export function explainNetworkError (message: string): string {
+    if (/terminal prompts disabled|could not read (Username|Password)/i.test(message)) {
+        return `${message}\nNo saved credentials for this remote, and Tabby cannot prompt for them. Save them once with a credential helper `
+            + '(e.g. git config --global credential.helper libsecret, then one push from a terminal), or use an SSH remote.'
+    }
+    return message
+}
+
+function network (repo: Repo, args: string[]): Promise<string> {
+    return git(repo.root, args, NETWORK).catch((e: Error) => {
+        throw new Error(explainNetworkError(e.message))
+    })
+}
+
 /** Pushes the current branch: to its upstream, or to `remote` setting it as the upstream (publish) */
 export async function push (repo: Repo, remote?: string): Promise<void> {
-    await git(repo.root, remote ? ['push', '-u', remote, `HEAD:refs/heads/${repo.branch}`] : ['push'], NETWORK)
+    await network(repo, remote ? ['push', '-u', remote, `HEAD:refs/heads/${repo.branch}`] : ['push'])
 }
 
 /** Pulls from the upstream and pushes to it, like VS Code's Sync Changes; pull follows the user's pull.rebase / pull.ff config */
 export async function sync (repo: Repo): Promise<void> {
-    await git(repo.root, ['pull', '--no-edit'], NETWORK)
-    await git(repo.root, ['push'], NETWORK)
+    await network(repo, ['pull', '--no-edit'])
+    await network(repo, ['push'])
 }
 
 /** Updates the remote-tracking branches, so the behind count is current */
 export async function fetch (repo: Repo): Promise<void> {
-    await git(repo.root, ['fetch', '--quiet'], NETWORK)
+    await network(repo, ['fetch', '--quiet'])
 }

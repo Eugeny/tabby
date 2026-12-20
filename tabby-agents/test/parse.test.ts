@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { parseNameStatus, parseNumstat, parseStatus } from '../src/git.ts'
+import { explainNetworkError, parseNameStatus, parseNumstat, parseStatus } from '../src/git.ts'
 import { parsePatch } from '../src/diff.ts'
 import { letter, sameFile } from '../src/files.ts'
 
@@ -84,5 +84,12 @@ describe('files', () => {
         const f = { path: 'a', status: 'M' as const, added: 0, removed: 0 }
         assert.equal(sameFile({ ...f, staged: true }, { ...f, staged: false }), false)
         assert.equal(sameFile({ ...f }, { ...f, staged: false }), true)
+    })
+})
+
+describe('explainNetworkError', () => {
+    it('explains a missing credential and leaves other errors alone', () => {
+        assert.match(explainNetworkError("fatal: could not read Username for 'https://github.com': terminal prompts disabled"), /credential helper/)
+        assert.equal(explainNetworkError('! [rejected] main -> main (fetch first)'), '! [rejected] main -> main (fetch first)')
     })
 })
