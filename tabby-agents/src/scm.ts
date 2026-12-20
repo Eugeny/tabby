@@ -54,10 +54,19 @@ const MIN_POLL_SECONDS = 5
             <ng-container *ngIf="!r.collapsed">
                 <textarea class="form-control form-control-sm" rows="2" placeholder="Message (Ctrl+Enter to commit)"
                     [(ngModel)]="r.message" (keydown.control.enter)="commit(r)" [disabled]="r.busy"></textarea>
-                <button class="btn btn-sm btn-primary commit" (click)="commit(r)"
+                <button class="btn btn-sm btn-primary commit" *ngIf="!showSync(r)" (click)="commit(r)"
                     [disabled]="r.busy || !r.message.trim() || !(r.staged.length || r.changes.length)"
                     [title]="r.staged.length ? 'Commit the staged changes' : 'Stage all changes and commit them'">
                     <i class="fas fa-check"></i> {{ r.busy ? 'Working…' : r.staged.length ? 'Commit' : 'Commit all' }}
+                </button>
+                <button class="btn btn-sm btn-primary commit" *ngIf="showSync(r)" (click)="syncRepo(r)" [disabled]="r.busy"
+                    [title]="r.upstream ? 'Sync with ' + r.upstream + ': pull ' + r.behind + ' and push ' + r.ahead + ' commit(s)' : 'Publish ' + r.repo.branch">
+                    <ng-container *ngIf="r.upstream">
+                        <i class="fas fa-sync-alt" [class.fa-spin]="r.busy"></i> {{ r.busy ? 'Syncing…' : 'Sync Changes' }}
+                        <span *ngIf="r.behind">{{ r.behind }}↓</span>
+                        <span *ngIf="r.ahead">{{ r.ahead }}↑</span>
+                    </ng-container>
+                    <ng-container *ngIf="!r.upstream"><i class="fas fa-cloud-upload-alt"></i> {{ r.busy ? 'Publishing…' : 'Publish Branch' }}</ng-container>
                 </button>
                 <div class="error" *ngIf="r.error">{{ r.error }}</div>
                 <div class="muted none" *ngIf="!r.staged.length && !r.changes.length">No changes</div>
@@ -225,6 +234,14 @@ export class AgentsScmComponent implements OnDestroy {
         if (response === 0) {
             await this.run(r, () => discard(r.repo, files))
         }
+    }
+
+    /** Like VS Code: with nothing to commit, the primary button syncs a branch that is ahead/behind, or publishes one with no upstream */
+    showSync (r: RepoState): boolean {
+        if (!r.repo.branch || r.staged.length || r.changes.length) {
+            return false
+        }
+        return r.upstream ? r.ahead + r.behind > 0 : true
     }
 
     async commit (r: RepoState): Promise<void> {
