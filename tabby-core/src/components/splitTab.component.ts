@@ -683,8 +683,12 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
     }
 
     /** @hidden */
-    async canClose (): Promise<boolean> {
-        return !(await Promise.all(this.getAllTabs().map(x => x.canClose()))).some(x => !x)
+    async canClose (): Promise<boolean|'confirmed'> {
+        const answers = await Promise.all(this.getAllTabs().map(x => x.canClose()))
+        if (answers.some(x => !x)) {
+            return false
+        }
+        return answers.includes('confirmed') ? 'confirmed' : true
     }
 
     /** @hidden */
