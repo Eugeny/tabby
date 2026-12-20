@@ -389,8 +389,8 @@ h3.mt-4(translate) Tabs
 
 .form-line(*ngIf='!config.store.terminal.hideCloseButton || !config.store.terminal.hideTabOptionsButton')
     .header
-        .title(translate) Hide close and options buttons on inactive tabs
-        .description(translate) The buttons only appear once a tab is selected, so clicking a tab to select it can't close it or open its menu by accident. Middle-clicking an inactive tab still closes it, and right-clicking still opens its menu.
+        .title(translate) Hide buttons on inactive tabs
+        .description(translate) The close and options buttons only appear once a tab is selected, so clicking a tab to select it can't close it or open its menu by accident. Middle-clicking an inactive tab still closes it, and right-clicking still opens its menu.
 
     toggle(
         [(ngModel)]='config.store.terminal.hideCloseButtonOnInactiveTabs',
