@@ -1,0 +1,22 @@
+{
+  "name": "tabby-agents",
+  "version": "0.1.0",
+  "description": "Agent awareness for Tabby: tracks Claude Code, Codex, Gemini and other CLI agents across tabs and panes",
+  "keywords": [
+    "tabby-plugin"
+  ],
+  "main": "dist/index.js",
+  "bin": {
+    "tabby-agent": "bin/tabby-agent.js"
+  },
+  "scripts": {
+    "build": "webpack --progress --color",
+    "watch": "webpack --progress --color --watch"
+  },
+  "files": [
+    "dist",
+    "bin"
+  ],
+  "author": "Mohammed Al-Marshudi",
+  "license": "MIT"
+}

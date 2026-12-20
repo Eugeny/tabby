@@ -1,0 +1,264 @@
+import * as path from 'path'
+import { pathToFileURL } from 'url'
+import { ChangeDetectorRef, Component, OnDestroy } from '@angular/core'
+import { Subscription, auditTime, interval, merge } from 'rxjs'
+import { ToastrService } from 'ngx-toastr'
+import { AppService, PlatformService, SplitTabComponent } from 'tabby-core'
+import { BaseTerminalTabComponent } from 'tabby-terminal'
+import { AgentTracker, terminalCwd } from './tracker'
+import { FileChange, Repo, commit, discard, findRepo, stage, unstage, workingChanges, workingPatch } from './git'
+import { ChangeView, FILE_STYLES, letter, selection$ } from './changes'
+import { AgentsUI } from './ui'
+
+interface RepoState {
+    repo: Repo
+    staged: FileChange[]
+    changes: FileChange[]
+    message: string
+    busy: boolean
+    error?: string
+    collapsed?: boolean
+}
+
+const POLL_MS = 3000
+
+/** Source control for the active terminal's repository and every repository an agent works in: diff, stage and commit */
+@Component({
+    selector: 'agents-scm',
+    template: `
+        <div *ngFor="let r of repos; trackBy: byRoot" class="repo">
+            <div class="repo-head" (click)="r.collapsed = !r.collapsed">
+                <i class="fas fa-fw" [class.fa-chevron-down]="!r.collapsed" [class.fa-chevron-right]="r.collapsed"></i>
+                <b>{{ r.repo.name }}</b>
+                <span class="muted"><i class="fas fa-code-branch"></i> {{ r.repo.branch || 'detached' }}</span>
+                <span class="count" *ngIf="r.staged.length + r.changes.length">{{ r.staged.length + r.changes.length }}</span>
+            </div>
+            <ng-container *ngIf="!r.collapsed">
+                <textarea class="form-control form-control-sm" rows="2" placeholder="Message (Ctrl+Enter to commit)"
+                    [(ngModel)]="r.message" (keydown.control.enter)="commit(r)" [disabled]="r.busy"></textarea>
+                <button class="btn btn-sm btn-primary commit" (click)="commit(r)"
+                    [disabled]="r.busy || !r.message.trim() || !(r.staged.length || r.changes.length)"
+                    [title]="r.staged.length ? 'Commit the staged changes' : 'Stage all changes and commit them'">
+                    <i class="fas fa-check"></i> {{ r.busy ? 'Working…' : r.staged.length ? 'Commit' : 'Commit all' }}
+                </button>
+                <div class="error" *ngIf="r.error">{{ r.error }}</div>
+                <div class="muted none" *ngIf="!r.staged.length && !r.changes.length">No changes</div>
+                <ng-container *ngFor="let section of [{ name: 'Staged changes', list: r.staged, staged: true }, { name: 'Changes', list: r.changes, staged: false }]">
+                    <div class="section" *ngIf="section.list.length">
+                        <span>{{ section.name }} <span class="muted">{{ section.list.length }}</span></span>
+                        <span class="acts">
+                            <a *ngIf="!section.staged" title="Discard all changes" (click)="discard(r, section.list)"><i class="fas fa-undo"></i></a>
+                            <a [title]="section.staged ? 'Unstage all changes' : 'Stage all changes'" (click)="toggle(r, section.list, !section.staged)">
+                                <i class="fas" [class.fa-minus]="section.staged" [class.fa-plus]="!section.staged"></i>
+                            </a>
+                        </span>
+                    </div>
+                    <div *ngFor="let f of section.list" class="file" [class.shown]="ui.isShown(key(r), f)" [title]="f.path" (click)="open(r, f)">
+                        <span class="name" [ngClass]="'s-' + letter(f)">{{ base(f.path) }} <span class="dir">{{ dir(f.path) }}</span></span>
+                        <span class="acts" (click)="$event.stopPropagation()">
+                            <a *ngIf="f.status !== 'D'" title="Open file" (click)="openFile(r, f)"><i class="fas fa-file-alt"></i></a>
+                            <a *ngIf="!f.staged" title="Discard changes" (click)="discard(r, [f])"><i class="fas fa-undo"></i></a>
+                            <a [title]="f.staged ? 'Unstage changes' : 'Stage changes'" (click)="toggle(r, [f], !f.staged)">
+                                <i class="fas" [class.fa-minus]="f.staged" [class.fa-plus]="!f.staged"></i>
+                            </a>
+                        </span>
+                        <span class="add" *ngIf="f.added">+{{ f.added }}</span>
+                        <span class="del" *ngIf="f.removed">−{{ f.removed }}</span>
+                        <span class="letter" [ngClass]="'s-' + letter(f)" [title]="label(f)">{{ letter(f) }}</span>
+                    </div>
+                </ng-container>
+            </ng-container>
+        </div>
+        <div class="muted none" *ngIf="!repos.length">Open a terminal inside a git repository to see its changes here.</div>
+    `,
+    styles: [`
+        :host { display: block; }
+        .muted { opacity: .6; }
+        .repo { padding: 4px 0 8px; }
+        .repo-head { display: flex; align-items: center; gap: 6px; padding: 4px 12px; cursor: pointer; white-space: nowrap; }
+        .repo-head .muted { overflow: hidden; text-overflow: ellipsis; flex: 1; font-size: 12px; }
+        .count { background: rgba(128,128,128,.3); border-radius: 8px; padding: 0 6px; font-size: 11px; }
+        textarea { margin: 4px 12px; width: calc(100% - 24px); resize: vertical; font-size: 12.5px; }
+        .commit { margin: 0 12px 4px; width: calc(100% - 24px); }
+        .error { margin: 2px 12px; color: #f85149; font-size: 12px; white-space: pre-wrap; }
+        .none { padding: 4px 12px 4px 34px; font-size: 12px; }
+        .section { display: flex; justify-content: space-between; padding: 6px 12px 2px 16px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+        .acts { display: flex; gap: 7px; flex: none; }
+        .acts a { cursor: pointer; opacity: .5; font-size: 11px; color: var(--bs-body-color); } .acts a:hover { opacity: 1; }
+        .file:hover .acts a, .section:hover .acts a { opacity: .85; }
+        .file { display: flex; align-items: center; gap: 5px; padding: 2px 12px 2px 16px; cursor: pointer; white-space: nowrap; font-size: 12.5px; }
+        .file:hover { background: rgba(128,128,128,.12); }
+        .file.shown { background: rgba(56,139,253,.25); box-shadow: inset 2px 0 #388bfd; }
+        .name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+        .dir { opacity: .5; font-size: 11px; color: var(--bs-body-color); text-decoration: none; display: inline-block; }
+    `, FILE_STYLES],
+})
+export class AgentsScmComponent implements OnDestroy {
+    repos: RepoState[] = []
+    letter = letter
+    private states = new Map<string, RepoState>()
+    private repoByCwd = new Map<string, Promise<Repo|null>>()
+    private sub: Subscription
+    private refreshing = false
+    private again = false
+    /** Kept while a non-terminal tab (such as a diff) is in front */
+    private lastActive: Repo|null = null
+
+    constructor (
+        public ui: AgentsUI,
+        private tracker: AgentTracker,
+        private app: AppService,
+        private toastr: ToastrService,
+        private platform: PlatformService,
+        private cdr: ChangeDetectorRef,
+    ) {
+        void this.refresh()
+        // Polls only while Tabby has focus, so a background window costs nothing
+        this.sub = merge(tracker.changed$, app.activeTabChange$, interval(POLL_MS))
+            .pipe(auditTime(300))
+            .subscribe(() => document.hasFocus() && void this.refresh())
+        // The highlight follows the file shown in front right away, without waiting for git
+        this.sub.add(merge(selection$, app.activeTabChange$).subscribe(() => this.cdr.detectChanges()))
+    }
+
+    ngOnDestroy (): void {
+        this.sub.unsubscribe()
+    }
+
+    key (r: RepoState): string {
+        return `scm:${r.repo.root}`
+    }
+
+    byRoot (_: number, r: RepoState): string {
+        return r.repo.root
+    }
+
+    base (file: string): string {
+        return path.basename(file)
+    }
+
+    dir (file: string): string {
+        return path.dirname(file) === '.' ? '' : path.dirname(file)
+    }
+
+    open (r: RepoState, f: FileChange): void {
+        this.ui.openView(this.view(r), f)
+    }
+
+    async toggle (r: RepoState, files: FileChange[], toStage: boolean): Promise<void> {
+        await this.run(r, () => (toStage ? stage : unstage)(r.repo, files.map(f => f.path)))
+    }
+
+    label (f: FileChange): string {
+        const what = f.untracked ? 'Untracked' : { A: 'Added', M: 'Modified', D: 'Deleted', U: 'Conflict' }[f.status]
+        return `${what}${f.staged ? ' · staged' : ''}`
+    }
+
+    openFile (r: RepoState, f: FileChange): void {
+        void this.platform.openExternal(pathToFileURL(path.join(r.repo.root, f.path)).href)
+    }
+
+    /** Throws away unstaged changes after asking: tracked files go back to their staged or committed version, untracked files are deleted */
+    async discard (r: RepoState, files: FileChange[]): Promise<void> {
+        const what = files.length === 1 ? path.basename(files[0].path) : `${files.length} files`
+        const untracked = files.filter(f => f.untracked).length
+        const { response } = await this.platform.showMessageBox({
+            type: 'warning',
+            message: `Discard changes in ${what}?`,
+            detail: untracked ? `${untracked} untracked file(s) will be deleted. This cannot be undone.` : 'This cannot be undone.',
+            buttons: ['Discard', 'Cancel'],
+            defaultId: 1,
+            cancelId: 1,
+        })
+        if (response === 0) {
+            await this.run(r, () => discard(r.repo, files))
+        }
+    }
+
+    async commit (r: RepoState): Promise<void> {
+        const message = r.message.trim()
+        if (!message || r.busy || !(r.staged.length || r.changes.length)) {
+            return
+        }
+        const all = !r.staged.length
+        await this.run(r, async () => {
+            const id = await commit(r.repo, message, all)
+            r.message = ''
+            this.toastr.success(`${r.repo.name}: committed ${id}`)
+        })
+    }
+
+    /** Runs a git action for a repository, shows its error inline and refreshes afterwards */
+    private async run (r: RepoState, action: () => Promise<unknown>): Promise<void> {
+        r.busy = true
+        r.error = undefined
+        this.cdr.detectChanges()
+        try {
+            await action()
+        } catch (e: any) {
+            r.error = e.message
+        }
+        r.busy = false
+        await this.refresh()
+    }
+
+    private view (r: RepoState): ChangeView {
+        return {
+            key: this.key(r),
+            title: `Source control · ${r.repo.name}`,
+            subtitle: `working tree${r.repo.branch ? ` · ${r.repo.branch}` : ''}`,
+            list: [...r.staged, ...r.changes],
+            patch: f => workingPatch(r.repo, f),
+        }
+    }
+
+    /** The active terminal's repository first, then the agents' ones */
+    private async currentRepos (): Promise<Repo[]> {
+        const top = this.app.activeTab
+        const focused = top instanceof SplitTabComponent ? top.getFocusedTab() : top
+        if (focused instanceof BaseTerminalTabComponent) {
+            const cwd = await terminalCwd(focused)
+            this.lastActive = cwd ? await this.repoOf(cwd) : null
+        }
+        const repos = [this.lastActive, ...this.tracker.agents.map(p => p.repo?.repo)].filter((r): r is Repo => !!r)
+        return repos.filter((r, i) => repos.findIndex(o => o.root === r.root) === i)
+    }
+
+    private repoOf (cwd: string): Promise<Repo|null> {
+        const cached = this.repoByCwd.get(cwd) ?? findRepo(cwd)
+        this.repoByCwd.set(cwd, cached)
+        return cached
+    }
+
+    private async refresh (): Promise<void> {
+        if (this.refreshing) {
+            // Runs once more afterwards, so a stage or commit never ends with a list read before it
+            this.again = true
+            return
+        }
+        this.refreshing = true
+        try {
+            const repos = await this.currentRepos()
+            this.repos = await Promise.all(repos.map(async repo => {
+                const state = this.states.get(repo.root) ?? { repo, staged: [], changes: [], message: '', busy: false }
+                this.states.set(repo.root, state)
+                if (!state.busy) {
+                    const before = JSON.stringify([state.staged, state.changes])
+                    const { branch, staged, changes } = await workingChanges(repo).catch(() => ({ branch: repo.branch, staged: [], changes: [] }))
+                    Object.assign(state, { staged, changes, repo: { ...state.repo, branch } })
+                    if (JSON.stringify([staged, changes]) !== before) {
+                        this.ui.refreshView(this.view(state))
+                    }
+                }
+                return state
+            }))
+            this.cdr.detectChanges()
+        } finally {
+            this.refreshing = false
+        }
+        if (this.again) {
+            this.again = false
+            await this.refresh()
+        }
+    }
+}

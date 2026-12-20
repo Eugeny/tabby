@@ -1,0 +1,86 @@
+export interface AgentManifest {
+    id: string
+    name: string
+    /** Logo: inner SVG markup for a 24x24 viewBox */
+    logo: string
+    /** Matched against child process names of local shells */
+    process?: RegExp
+    /** Matched against the terminal title (works over SSH too) */
+    title?: RegExp
+    /** Matched against the bottom of the screen to identify the agent */
+    screen?: RegExp
+    /** Screen heuristics, used only when the agent has no hook integration */
+    working?: RegExp
+    blocked?: RegExp
+}
+
+const ROBOT = (color: string): string =>
+    `<g fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 14h.01M15 14h.01"/></g>`
+
+/** A leading symbol agents put in their title as a logo or spinner; stripped since the status dot replaces it */
+export const TITLE_GLYPH = /^[^\p{L}\p{N}\s]\s+/u
+
+/** Agent logo, with a status dot when a color is given */
+export function agentIcon (m: AgentManifest, color?: string): string {
+    const badge = color ? `<circle cx="19" cy="19" r="5" fill="${color}" stroke="#1e1e1e" stroke-width="1.5"/>` : ''
+    return `<svg viewBox="0 0 24 24" width="16" height="16" style="vertical-align:-3px">${m.logo}${badge}</svg>`
+}
+
+export const MANIFESTS: AgentManifest[] = [
+    {
+        id: 'claude',
+        name: 'Claude Code',
+        logo: '<g stroke="#D97757" stroke-width="2.6" stroke-linecap="round"><path d="M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M18.7 5.3L5.3 18.7"/></g>',
+        process: /^claude(\.exe)?$/,
+        title: /^[✳✻✽✶✢·◐◑◒◓⠁-⣿]\s|claude code/i,
+        screen: /\? for shortcuts|Claude Code v\d/,
+        working: /esc to interrupt/i,
+        blocked: /Do you want to (proceed|make this edit|create|allow)|Would you like to proceed|❯\s*1\.\s*Yes/i,
+    },
+    {
+        id: 'codex',
+        name: 'Codex',
+        logo: '<g fill="none" stroke="#10A37F" stroke-width="1.8"><ellipse cx="12" cy="12" rx="4" ry="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="4" ry="9.5" transform="rotate(120 12 12)"/></g>',
+        // npm installs run the native build, e.g. codex-x86_64-pc-windows-msvc.exe
+        process: /^codex(-[\w-]+)?(\.exe)?$/,
+        screen: /OpenAI Codex|⏎ send/,
+        working: /esc to interrupt/i,
+        blocked: /Allow command\?|Would you like to (run|make|apply)|Approve\b.*\?/i,
+    },
+    {
+        id: 'gemini',
+        name: 'Gemini CLI',
+        logo: '<path fill="#4285F4" d="M12 2c0 6 4 10 10 10-6 0-10 4-10 10 0-6-4-10-10-10 6 0 10-4 10-10z"/>',
+        process: /^gemini(\.exe)?$/,
+        screen: /Gemini CLI|gemini-\d/,
+        working: /esc to cancel/i,
+        blocked: /Allow execution|Waiting for user confirmation/i,
+    },
+    {
+        id: 'opencode',
+        name: 'OpenCode',
+        logo: ROBOT('#58a6ff'),
+        process: /^opencode(\.exe)?$/,
+        working: /esc (to )?interrupt/i,
+        blocked: /Permission required|\bAllow\b.*\?/i,
+    },
+    {
+        id: 'copilot',
+        name: 'Copilot CLI',
+        logo: ROBOT('#a371f7'),
+        process: /^copilot(\.exe)?$/,
+        working: /esc to (cancel|interrupt)/i,
+        blocked: /Do you want to/i,
+    },
+    {
+        id: 'aider',
+        name: 'Aider',
+        logo: ROBOT('#3fb950'),
+        process: /^aider(\.exe)?$/,
+        blocked: /\(Y\)es\/\(N\)o/,
+    },
+]
+
+export function findManifest (id: string): AgentManifest {
+    return MANIFESTS.find(m => m.id === id) ?? { id, name: id, logo: ROBOT('#8b949e') }
+}
