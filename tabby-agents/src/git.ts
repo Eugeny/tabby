@@ -205,10 +205,23 @@ export async function pushRemote (repo: Repo): Promise<string|null> {
 }
 
 /**
- * Pushes the current branch: to its upstream, or to `remote` setting it as the upstream.
- * Never prompts (no terminal to answer in): credentials must come from a helper or an SSH agent.
+ * Network commands never prompt (no terminal to answer in): credentials must come from a helper or an SSH agent.
+ * They fail with git's message instead, or after two minutes.
  */
+const NETWORK: GitOptions = { env: { GIT_TERMINAL_PROMPT: '0' }, timeout: 120_000 }
+
+/** Pushes the current branch: to its upstream, or to `remote` setting it as the upstream (publish) */
 export async function push (repo: Repo, remote?: string): Promise<void> {
-    const args = remote ? ['push', '-u', remote, `HEAD:refs/heads/${repo.branch}`] : ['push']
-    await git(repo.root, args, { env: { GIT_TERMINAL_PROMPT: '0' }, timeout: 120_000 })
+    await git(repo.root, remote ? ['push', '-u', remote, `HEAD:refs/heads/${repo.branch}`] : ['push'], NETWORK)
+}
+
+/** Pulls from the upstream and pushes to it, like VS Code's Sync Changes; pull follows the user's pull.rebase / pull.ff config */
+export async function sync (repo: Repo): Promise<void> {
+    await git(repo.root, ['pull', '--no-edit'], NETWORK)
+    await git(repo.root, ['push'], NETWORK)
+}
+
+/** Updates the remote-tracking branches, so the behind count is current */
+export async function fetch (repo: Repo): Promise<void> {
+    await git(repo.root, ['fetch', '--quiet'], NETWORK)
 }

@@ -6,7 +6,7 @@ import { ToastrService } from 'ngx-toastr'
 import { AppService, ConfigService, LogService, Logger, PlatformService, SplitTabComponent } from 'tabby-core'
 import { BaseTerminalTabComponent } from 'tabby-terminal'
 import { AgentTracker, terminalCwd } from './tracker'
-import { FileChange, Repo, commit, discard, findRepo, push, pushRemote, stage, unstage, workingChanges, workingPatch } from './git'
+import { FileChange, Repo, commit, discard, fetch, findRepo, push, pushRemote, stage, sync, unstage, workingChanges, workingPatch } from './git'
 import { ChangeView, FILE_STYLES, letter, selection$ } from './files'
 import { AgentsUI } from './ui'
 import { watchRepo } from './watch'
@@ -41,11 +41,15 @@ const MIN_POLL_SECONDS = 5
                 <b>{{ r.repo.name }}</b>
                 <span class="muted"><i class="fas fa-code-branch"></i> {{ r.repo.branch || 'detached' }}</span>
                 <span class="count" *ngIf="r.staged.length + r.changes.length">{{ r.staged.length + r.changes.length }}</span>
-                <a class="push" *ngIf="r.repo.branch && (r.ahead || !r.upstream)" (click)="$event.stopPropagation(); pushRepo(r)"
-                    [title]="r.upstream ? 'Push ' + r.ahead + ' commit(s) to ' + r.upstream : 'Publish ' + r.repo.branch + ' to a remote'">
-                    <i class="fas fa-arrow-up"></i>{{ r.ahead || '' }}
+                <a class="sync" *ngIf="r.repo.branch" [class.disabled]="r.busy" (click)="$event.stopPropagation(); syncRepo(r)"
+                    [title]="r.upstream ? 'Sync with ' + r.upstream + ': pull ' + r.behind + ' and push ' + r.ahead + ' commit(s)' : 'Publish ' + r.repo.branch">
+                    <ng-container *ngIf="r.upstream">
+                        <i class="fas fa-sync-alt" [class.fa-spin]="r.busy"></i>
+                        <span *ngIf="r.behind">{{ r.behind }}↓</span>
+                        <span *ngIf="r.ahead">{{ r.ahead }}↑</span>
+                    </ng-container>
+                    <ng-container *ngIf="!r.upstream"><i class="fas fa-cloud-upload-alt"></i> Publish</ng-container>
                 </a>
-                <span class="muted behind" *ngIf="r.behind" [title]="r.behind + ' commit(s) on ' + r.upstream + ' not pulled'"><i class="fas fa-arrow-down"></i>{{ r.behind }}</span>
             </div>
             <ng-container *ngIf="!r.collapsed">
                 <textarea class="form-control form-control-sm" rows="2" placeholder="Message (Ctrl+Enter to commit)"
@@ -91,9 +95,9 @@ const MIN_POLL_SECONDS = 5
         .repo { padding: 4px 0 8px; }
         .repo-head { display: flex; align-items: center; gap: 6px; padding: 4px 12px; cursor: pointer; white-space: nowrap; }
         .repo-head .muted { overflow: hidden; text-overflow: ellipsis; flex: 1; font-size: 12px; }
-        .push { cursor: pointer; opacity: .75; font-size: 11px; color: var(--bs-body-color); display: inline-flex; gap: 3px; align-items: center; }
-        .push:hover { opacity: 1; }
-        .behind { flex: none; font-size: 11px; display: inline-flex; gap: 3px; align-items: center; }
+        .sync { flex: none; cursor: pointer; opacity: .75; font-size: 11px; color: var(--bs-body-color); display: inline-flex; gap: 4px; align-items: center; text-decoration: none; }
+        .sync:hover { opacity: 1; }
+        .sync.disabled { pointer-events: none; opacity: .4; }
         .count { background: rgba(128,128,128,.3); border-radius: 8px; padding: 0 6px; font-size: 11px; }
         textarea { margin: 4px 12px; width: calc(100% - 24px); resize: vertical; font-size: 12.5px; }
         .commit { margin: 0 12px 4px; width: calc(100% - 24px); }
@@ -147,6 +151,21 @@ export class AgentsScmComponent implements OnDestroy {
             if (document.hasFocus()) {
                 this.states.forEach(r => { r.stale = true })
                 void this.refresh()
+            }
+        }))
+        // Background fetch keeps the incoming count current; the watcher sees the updated refs and refreshes
+        const fetch$ = config.changed$.pipe(
+            startWith(null),
+            map(() => Number(config.store.agents.autoFetchMinutes) || 0),
+            distinctUntilChanged(),
+            switchMap(m => m > 0 ? interval(Math.max(m, 1) * 60_000) : EMPTY),
+        )
+        this.sub.add(fetch$.subscribe(() => {
+            if (document.hasFocus()) {
+                this.repos.filter(r => r.upstream && !r.busy).forEach(r => fetch(r.repo).then(() => {
+                    r.stale = true
+                    void this.refresh()
+                }, e => this.log.debug(`fetch failed in ${r.repo.root}:`, e)))
             }
         }))
         // The highlight follows the file shown in front right away, without waiting for git
@@ -219,21 +238,24 @@ export class AgentsScmComponent implements OnDestroy {
             r.message = ''
             this.toastr.success(`${r.repo.name}: committed ${id}`)
         })
-        const mode = this.config.store.agents.pushAfterCommit
+        const mode = this.config.store.agents.syncAfterCommit
         if (committed && mode !== 'never' && r.repo.branch) {
-            await this.pushRepo(r, mode === 'ask')
+            await this.syncRepo(r, mode === 'ask', true)
         }
     }
 
-    /** Pushes the branch to its upstream, or publishes it to origin (or the only remote); asks first when `confirm` */
-    async pushRepo (r: RepoState, confirm = true): Promise<void> {
+    /**
+     * Pulls from the branch's upstream and pushes to it (VS Code's Sync Changes),
+     * or publishes a branch without one to origin (or the only remote); asks first when `confirm`.
+     * `quiet`: after a commit, a repository with no remote is not an error.
+     */
+    async syncRepo (r: RepoState, confirm = true, quiet = false): Promise<void> {
         if (r.busy || !r.repo.branch) {
             return
         }
         const remote = r.upstream ? undefined : await pushRemote(r.repo).catch(() => null)
         if (!r.upstream && !remote) {
-            // Nothing to push to: say so only when pushing was asked for directly
-            if (!confirm) {
+            if (quiet) {
                 return
             }
             r.error = 'No remote to push to (add one with git remote add)'
@@ -244,11 +266,11 @@ export class AgentsScmComponent implements OnDestroy {
         if (confirm) {
             const { response } = await this.platform.showMessageBox({
                 type: 'warning',
-                message: r.upstream ? `Push ${r.repo.branch} to ${target}?` : `Publish ${r.repo.branch} to ${target}?`,
+                message: r.upstream ? `Sync ${r.repo.branch} with ${target}?` : `Publish ${r.repo.branch} to ${target}?`,
                 detail: r.upstream
-                    ? `${r.ahead ? `${r.ahead} commit(s) not pushed yet.` : ''}${r.behind ? ` ${r.behind} commit(s) on ${target} are not pulled: the push will be rejected until you pull.` : ''}`
-                    : `${r.repo.branch} has no upstream yet; it will track ${target}.`,
-                buttons: ['Push', 'Not now'],
+                    ? `Pulls ${r.behind} and pushes ${r.ahead} commit(s) (counts as of the last fetch).`
+                    : `${r.repo.branch} has no upstream yet; it will be pushed and track ${target}.`,
+                buttons: [r.upstream ? 'Sync' : 'Publish', 'Not now'],
                 defaultId: 0,
                 cancelId: 1,
             })
@@ -257,8 +279,8 @@ export class AgentsScmComponent implements OnDestroy {
             }
         }
         await this.run(r, async () => {
-            await push(r.repo, remote ?? undefined)
-            this.toastr.success(`${r.repo.name}: pushed ${r.repo.branch} to ${target}`)
+            await (remote ? push(r.repo, remote) : sync(r.repo))
+            this.toastr.success(`${r.repo.name}: ${remote ? 'published' : 'synced'} ${r.repo.branch} with ${target}`)
         })
     }
 

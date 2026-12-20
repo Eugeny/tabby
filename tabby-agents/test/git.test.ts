@@ -4,7 +4,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { Repo, commit, discard, fileChanges, findRepo, push, pushRemote, snapshot, stage, unstage, workingChanges } from '../src/git.ts'
+import { Repo, commit, discard, fileChanges, fetch, findRepo, push, pushRemote, snapshot, stage, sync, unstage, workingChanges } from '../src/git.ts'
 import { watchRepo } from '../src/watch.ts'
 
 let dir = ''
@@ -83,7 +83,7 @@ describe('git integration', () => {
     it('publishes a branch, then pushes new commits to its upstream', async () => {
         assert.equal(await pushRemote(repo), null)
         const remote = path.join(dir, '..', `${path.basename(dir)}-remote.git`)
-        execFileSync('git', ['init', '-q', '--bare', remote])
+        execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
         try {
             run('remote', 'add', 'origin', remote)
             assert.equal(await pushRemote(repo), 'origin')
@@ -100,8 +100,31 @@ describe('git integration', () => {
             status = await workingChanges(repo)
             assert.equal(status.ahead, 0)
             assert.equal(execFileSync('git', ['log', '-1', '--format=%s', 'main'], { cwd: remote, encoding: 'utf8' }).trim(), 'To push')
+
+            // Someone else pushes; a fetch shows it as incoming, and sync pulls it and pushes the local commit
+            const other = `${remote}-clone`
+            execFileSync('git', ['clone', '-q', '-b', 'main', remote, other])
+            const inOther = (...args: string[]) => execFileSync('git', ['-c', 'user.name=o', '-c', 'user.email=o@example.invalid', ...args], { cwd: other })
+            fs.writeFileSync(path.join(other, 'theirs.ts'), 't\n')
+            inOther('add', '-A')
+            inOther('commit', '-q', '-m', 'Theirs')
+            inOther('push', '-q')
+            fs.rmSync(other, { recursive: true, force: true })
+
+            write('mine.ts', 'm\n')
+            await commit(repo, 'Mine', true)
+            await fetch(repo)
+            status = await workingChanges(repo)
+            assert.deepEqual([status.ahead, status.behind], [1, 1])
+            run('config', 'pull.rebase', 'true')
+            await sync(repo)
+            status = await workingChanges(repo)
+            assert.deepEqual([status.ahead, status.behind], [0, 0])
+            assert.ok(fs.existsSync(path.join(dir, 'theirs.ts')))
+            assert.equal(execFileSync('git', ['log', '-1', '--format=%s', 'main'], { cwd: remote, encoding: 'utf8' }).trim(), 'Mine')
         } finally {
             fs.rmSync(remote, { recursive: true, force: true })
+            fs.rmSync(`${remote}-clone`, { recursive: true, force: true })
         }
     })
 

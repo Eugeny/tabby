@@ -80,14 +80,21 @@ export function syncTabIcons (config: ConfigService): void {
         </div>
         <div class="form-line">
             <div class="header">
-                <div class="title">Push after commit</div>
-                <div class="description">What the source control panel does after a commit. Pushing uses your credential helper or SSH agent; it never prompts.</div>
+                <div class="title">Sync after commit</div>
+                <div class="description">What the source control panel does after a commit: sync pulls from the branch's upstream, then pushes to it (a branch without one is published). Uses your credential helper or SSH agent; it never prompts.</div>
             </div>
-            <select class="form-control" style="max-width: 140px" [(ngModel)]="config.store.agents.pushAfterCommit" (ngModelChange)="config.save()">
+            <select class="form-control" style="max-width: 140px" [(ngModel)]="config.store.agents.syncAfterCommit" (ngModelChange)="config.save()">
                 <option value="ask">Ask</option>
-                <option value="always">Always push</option>
+                <option value="always">Always sync</option>
                 <option value="never">Never</option>
             </select>
+        </div>
+        <div class="form-line">
+            <div class="header">
+                <div class="title">Auto fetch</div>
+                <div class="description">Minutes between background fetches of the panel's repositories while Tabby has focus, so the incoming (↓) count is current. 0 turns it off.</div>
+            </div>
+            <input class="form-control" type="number" min="0" style="max-width: 100px" [(ngModel)]="config.store.agents.autoFetchMinutes" (ngModelChange)="config.save()">
         </div>
     `,
     styles: [`
