@@ -8,7 +8,7 @@ Agent awareness for Tabby. Tracks Claude Code, Codex, Gemini CLI, OpenCode, Copi
 - **Notifications** when an agent needs input or finishes while you're looking elsewhere. Click one to jump to the pane.
 - **Side panel** (toolbar robot button or Ctrl-Alt-P), docked next to the terminals in every tab layout:
   - agents grouped by repository and worktree, with their state, current or last activity, and the files their last turn changed
-  - source control for the active terminal's repository and every agent's: staged and unstaged changes, stage/unstage, discard (asks first), commit (Ctrl+Enter; "Commit all" when nothing is staged)
+  - source control for the active terminal's repository and every agent's: staged and unstaged changes, stage/unstage, discard (asks first), commit (Ctrl+Enter; "Commit all" when nothing is staged), push (asks after each commit by default; Settings > Agents > Push after commit), and an ahead/behind count with a push button on each repository
 - **Diff view**: click a file for its diff with old/new line numbers and colored added/removed lines.
 - **Per-turn changes**: each turn's changes are measured with a snapshot of the working tree on a temporary copy of the index. Your real index is never touched.
 - **Hotkeys**: Ctrl-Alt-A jumps to the next agent that needs you (blocked first, then oldest), Ctrl-Alt-L searches agents (and sends one prompt to all idle agents).

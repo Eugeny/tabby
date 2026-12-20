@@ -4,7 +4,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { Repo, commit, discard, fileChanges, findRepo, snapshot, stage, unstage, workingChanges } from '../src/git.ts'
+import { Repo, commit, discard, fileChanges, findRepo, push, pushRemote, snapshot, stage, unstage, workingChanges } from '../src/git.ts'
 import { watchRepo } from '../src/watch.ts'
 
 let dir = ''
@@ -78,6 +78,31 @@ describe('git integration', () => {
         await commit(repo, 'Everything', true)
         status = await workingChanges(repo)
         assert.equal(status.staged.length + status.changes.length, 0)
+    })
+
+    it('publishes a branch, then pushes new commits to its upstream', async () => {
+        assert.equal(await pushRemote(repo), null)
+        const remote = path.join(dir, '..', `${path.basename(dir)}-remote.git`)
+        execFileSync('git', ['init', '-q', '--bare', remote])
+        try {
+            run('remote', 'add', 'origin', remote)
+            assert.equal(await pushRemote(repo), 'origin')
+            assert.equal((await workingChanges(repo)).upstream, '')
+
+            await push(repo, 'origin')
+            let status = await workingChanges(repo)
+            assert.deepEqual([status.upstream, status.ahead], ['origin/main', 0])
+
+            write('pushed.ts', 'p\n')
+            await commit(repo, 'To push', true)
+            assert.equal((await workingChanges(repo)).ahead, 1)
+            await push(repo)
+            status = await workingChanges(repo)
+            assert.equal(status.ahead, 0)
+            assert.equal(execFileSync('git', ['log', '-1', '--format=%s', 'main'], { cwd: remote, encoding: 'utf8' }).trim(), 'To push')
+        } finally {
+            fs.rmSync(remote, { recursive: true, force: true })
+        }
     })
 
     it('reports file changes through the watcher, debounced', async () => {

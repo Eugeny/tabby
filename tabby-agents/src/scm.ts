@@ -6,7 +6,7 @@ import { ToastrService } from 'ngx-toastr'
 import { AppService, ConfigService, LogService, Logger, PlatformService, SplitTabComponent } from 'tabby-core'
 import { BaseTerminalTabComponent } from 'tabby-terminal'
 import { AgentTracker, terminalCwd } from './tracker'
-import { FileChange, Repo, commit, discard, findRepo, stage, unstage, workingChanges, workingPatch } from './git'
+import { FileChange, Repo, commit, discard, findRepo, push, pushRemote, stage, unstage, workingChanges, workingPatch } from './git'
 import { ChangeView, FILE_STYLES, letter, selection$ } from './files'
 import { AgentsUI } from './ui'
 import { watchRepo } from './watch'
@@ -15,6 +15,10 @@ interface RepoState {
     repo: Repo
     staged: FileChange[]
     changes: FileChange[]
+    /** The branch's upstream ('' when it has none) and commits not pushed to it / not pulled from it */
+    upstream: string
+    ahead: number
+    behind: number
     message: string
     busy: boolean
     error?: string
@@ -37,6 +41,11 @@ const MIN_POLL_SECONDS = 5
                 <b>{{ r.repo.name }}</b>
                 <span class="muted"><i class="fas fa-code-branch"></i> {{ r.repo.branch || 'detached' }}</span>
                 <span class="count" *ngIf="r.staged.length + r.changes.length">{{ r.staged.length + r.changes.length }}</span>
+                <a class="push" *ngIf="r.repo.branch && (r.ahead || !r.upstream)" (click)="$event.stopPropagation(); pushRepo(r)"
+                    [title]="r.upstream ? 'Push ' + r.ahead + ' commit(s) to ' + r.upstream : 'Publish ' + r.repo.branch + ' to a remote'">
+                    <i class="fas fa-arrow-up"></i>{{ r.ahead || '' }}
+                </a>
+                <span class="muted behind" *ngIf="r.behind" [title]="r.behind + ' commit(s) on ' + r.upstream + ' not pulled'"><i class="fas fa-arrow-down"></i>{{ r.behind }}</span>
             </div>
             <ng-container *ngIf="!r.collapsed">
                 <textarea class="form-control form-control-sm" rows="2" placeholder="Message (Ctrl+Enter to commit)"
@@ -82,6 +91,9 @@ const MIN_POLL_SECONDS = 5
         .repo { padding: 4px 0 8px; }
         .repo-head { display: flex; align-items: center; gap: 6px; padding: 4px 12px; cursor: pointer; white-space: nowrap; }
         .repo-head .muted { overflow: hidden; text-overflow: ellipsis; flex: 1; font-size: 12px; }
+        .push { cursor: pointer; opacity: .75; font-size: 11px; color: var(--bs-body-color); display: inline-flex; gap: 3px; align-items: center; }
+        .push:hover { opacity: 1; }
+        .behind { flex: none; font-size: 11px; display: inline-flex; gap: 3px; align-items: center; }
         .count { background: rgba(128,128,128,.3); border-radius: 8px; padding: 0 6px; font-size: 11px; }
         textarea { margin: 4px 12px; width: calc(100% - 24px); resize: vertical; font-size: 12.5px; }
         .commit { margin: 0 12px 4px; width: calc(100% - 24px); }
@@ -111,6 +123,7 @@ export class AgentsScmComponent implements OnDestroy {
     private log: Logger
 
     constructor (
+        private config: ConfigService,
         public ui: AgentsUI,
         private tracker: AgentTracker,
         private app: AppService,
@@ -118,7 +131,6 @@ export class AgentsScmComponent implements OnDestroy {
         private platform: PlatformService,
         private cdr: ChangeDetectorRef,
         log: LogService,
-        config: ConfigService,
     ) {
         this.log = log.create('agents-scm')
         void this.refresh()
@@ -202,27 +214,71 @@ export class AgentsScmComponent implements OnDestroy {
             return
         }
         const all = !r.staged.length
-        await this.run(r, async () => {
+        const committed = await this.run(r, async () => {
             const id = await commit(r.repo, message, all)
             r.message = ''
             this.toastr.success(`${r.repo.name}: committed ${id}`)
         })
+        const mode = this.config.store.agents.pushAfterCommit
+        if (committed && mode !== 'never' && r.repo.branch) {
+            await this.pushRepo(r, mode === 'ask')
+        }
     }
 
-    /** Runs a git action for a repository, shows its error inline and refreshes afterwards */
-    private async run (r: RepoState, action: () => Promise<unknown>): Promise<void> {
+    /** Pushes the branch to its upstream, or publishes it to origin (or the only remote); asks first when `confirm` */
+    async pushRepo (r: RepoState, confirm = true): Promise<void> {
+        if (r.busy || !r.repo.branch) {
+            return
+        }
+        const remote = r.upstream ? undefined : await pushRemote(r.repo).catch(() => null)
+        if (!r.upstream && !remote) {
+            // Nothing to push to: say so only when pushing was asked for directly
+            if (!confirm) {
+                return
+            }
+            r.error = 'No remote to push to (add one with git remote add)'
+            this.cdr.detectChanges()
+            return
+        }
+        const target = r.upstream || `${remote}/${r.repo.branch}`
+        if (confirm) {
+            const { response } = await this.platform.showMessageBox({
+                type: 'warning',
+                message: r.upstream ? `Push ${r.repo.branch} to ${target}?` : `Publish ${r.repo.branch} to ${target}?`,
+                detail: r.upstream
+                    ? `${r.ahead ? `${r.ahead} commit(s) not pushed yet.` : ''}${r.behind ? ` ${r.behind} commit(s) on ${target} are not pulled: the push will be rejected until you pull.` : ''}`
+                    : `${r.repo.branch} has no upstream yet; it will track ${target}.`,
+                buttons: ['Push', 'Not now'],
+                defaultId: 0,
+                cancelId: 1,
+            })
+            if (response !== 0) {
+                return
+            }
+        }
+        await this.run(r, async () => {
+            await push(r.repo, remote ?? undefined)
+            this.toastr.success(`${r.repo.name}: pushed ${r.repo.branch} to ${target}`)
+        })
+    }
+
+    /** Runs a git action for a repository, shows its error inline and refreshes afterwards; false when it failed */
+    private async run (r: RepoState, action: () => Promise<unknown>): Promise<boolean> {
         r.busy = true
         r.error = undefined
         this.cdr.detectChanges()
+        let ok = true
         try {
             await action()
         } catch (e: any) {
+            ok = false
             r.error = e.message
             this.log.warn(`${r.repo.root}:`, e)
         }
         r.busy = false
         r.stale = true
         await this.refresh()
+        return ok
     }
 
     private view (r: RepoState): ChangeView {
@@ -250,8 +306,8 @@ export class AgentsScmComponent implements OnDestroy {
     private async readStatus (state: RepoState): Promise<void> {
         const before = JSON.stringify([state.staged, state.changes])
         try {
-            const { branch, staged, changes } = await workingChanges(state.repo)
-            Object.assign(state, { staged, changes, repo: { ...state.repo, branch } })
+            const { branch, upstream, ahead, behind, staged, changes } = await workingChanges(state.repo)
+            Object.assign(state, { staged, changes, upstream, ahead, behind, repo: { ...state.repo, branch } })
         } catch (e: any) {
             state.error = e.message
             this.log.warn(`git status failed in ${state.repo.root}:`, e)
@@ -277,7 +333,7 @@ export class AgentsScmComponent implements OnDestroy {
         try {
             const repos = await this.currentRepos()
             this.repos = await Promise.all(repos.map(async repo => {
-                const state = this.states.get(repo.root) ?? { repo, staged: [], changes: [], message: '', busy: false, stale: true }
+                const state = this.states.get(repo.root) ?? { repo, staged: [], changes: [], upstream: '', ahead: 0, behind: 0, message: '', busy: false, stale: true }
                 this.states.set(repo.root, state)
                 state.unwatch ??= watchRepo(repo.root, repo.gitDir, () => {
                     state.stale = true

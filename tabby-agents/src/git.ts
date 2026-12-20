@@ -7,7 +7,8 @@ import * as path from 'path'
 export interface Repo { root: string, gitDir: string, name: string, branch: string }
 export interface DiffStat { files: number, added: number, removed: number }
 export interface FileChange { path: string, status: 'A'|'M'|'D'|'U', added: number, removed: number, staged?: boolean, untracked?: boolean }
-export interface WorkingChanges { branch: string, staged: FileChange[], changes: FileChange[] }
+/** upstream is '' when the branch has none (or it was deleted); ahead/behind count commits against it */
+export interface WorkingChanges { branch: string, upstream: string, ahead: number, behind: number, staged: FileChange[], changes: FileChange[] }
 interface LineCount { added: number, removed: number }
 
 interface GitOptions {
@@ -16,6 +17,8 @@ interface GitOptions {
     diffExit?: boolean
     /** Keep the output as is: NUL-separated output may start or end with significant spaces */
     raw?: boolean
+    /** Milliseconds before git is killed (network commands) */
+    timeout?: number
 }
 
 /** Runs git without a shell; fails with git's own message */
@@ -23,7 +26,7 @@ function git (cwd: string, args: string[], options: GitOptions = {}): Promise<st
     return new Promise((resolve, reject) => execFile(
         // Background reads must not take index.lock, or the user's and agents' own git commands could fail
         'git', ['--no-optional-locks', ...args],
-        { cwd, env: options.env && { ...process.env, ...options.env }, windowsHide: true, maxBuffer: 32 << 20 },
+        { cwd, env: options.env && { ...process.env, ...options.env }, windowsHide: true, maxBuffer: 32 << 20, timeout: options.timeout },
         (error, stdout, stderr) => !error || options.diffExit && error.code === 1
             ? resolve(options.raw ? stdout : stdout.trim())
             : reject(new Error(stderr.trim() || error.message)),
@@ -113,8 +116,12 @@ const STATUS: Partial<Record<string, FileChange['status']>> = { M: 'M', T: 'M', 
  */
 export function parseStatus (out: string, stagedCounts: Map<string, LineCount>, unstagedCounts: Map<string, LineCount>): WorkingChanges {
     const [head = '', ...entries] = out.split('\0').filter(Boolean)
-    // "## main...origin/main [ahead 1]", "## No commits yet on main" or "## HEAD (no branch)"
-    const branch = head.slice(3).replace(/^No commits yet on /, '').split(/\.\.\.| /)[0]
+    // "## main...origin/main [ahead 1, behind 2]", "## main...origin/main [gone]", "## No commits yet on main" or "## HEAD (no branch)"
+    const header = head.slice(3).replace(/^No commits yet on /, '')
+    const branch = header.split(/\.\.\.| /)[0]
+    const gone = header.endsWith(' [gone]')
+    const upstream = gone ? '' : /\.\.\.(\S+)/.exec(header)?.[1] ?? ''
+    const count = (what: string) => upstream ? parseInt(new RegExp(`${what} (\\d+)`).exec(header)?.[1] ?? '0') : 0
     const staged: FileChange[] = []
     const changes: FileChange[] = []
     for (const entry of entries) {
@@ -138,7 +145,7 @@ export function parseStatus (out: string, stagedCounts: Map<string, LineCount>, 
             changes.push(row(y, false))
         }
     }
-    return { branch: branch === 'HEAD' ? '' : branch, staged, changes }
+    return { branch: branch === 'HEAD' ? '' : branch, upstream, ahead: count('ahead'), behind: count('behind'), staged, changes }
 }
 
 /** Staged and unstaged changes of the working tree, like a source control view */
@@ -189,4 +196,19 @@ export async function commit (repo: Repo, message: string, all: boolean): Promis
     }
     await git(repo.root, ['commit', '-q', '-m', message])
     return git(repo.root, ['rev-parse', '--short', 'HEAD'])
+}
+
+/** The remote a branch without an upstream is published to: origin, or the only remote; null when there is none to choose */
+export async function pushRemote (repo: Repo): Promise<string|null> {
+    const remotes = (await git(repo.root, ['remote'])).split('\n').filter(Boolean)
+    return remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : null
+}
+
+/**
+ * Pushes the current branch: to its upstream, or to `remote` setting it as the upstream.
+ * Never prompts (no terminal to answer in): credentials must come from a helper or an SSH agent.
+ */
+export async function push (repo: Repo, remote?: string): Promise<void> {
+    const args = remote ? ['push', '-u', remote, `HEAD:refs/heads/${repo.branch}`] : ['push']
+    await git(repo.root, args, { env: { GIT_TERMINAL_PROMPT: '0' }, timeout: 120_000 })
 }

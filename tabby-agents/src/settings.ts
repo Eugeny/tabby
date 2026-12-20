@@ -78,6 +78,17 @@ export function syncTabIcons (config: ConfigService): void {
             </div>
             <input class="form-control" type="number" min="0" step="5" style="max-width: 100px" [(ngModel)]="config.store.agents.scmPollSeconds" (ngModelChange)="config.save()">
         </div>
+        <div class="form-line">
+            <div class="header">
+                <div class="title">Push after commit</div>
+                <div class="description">What the source control panel does after a commit. Pushing uses your credential helper or SSH agent; it never prompts.</div>
+            </div>
+            <select class="form-control" style="max-width: 140px" [(ngModel)]="config.store.agents.pushAfterCommit" (ngModelChange)="config.save()">
+                <option value="ask">Ask</option>
+                <option value="always">Always push</option>
+                <option value="never">Never</option>
+            </select>
+        </div>
     `,
     styles: [`
         .hooks-button { flex: none; min-width: 110px; margin-left: 16px; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }

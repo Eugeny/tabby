@@ -31,6 +31,8 @@ class AgentsConfigProvider extends ConfigProvider {
             reviewCommand: '',
             /** Source control safety check in seconds (the file watcher does the real work); 0 turns it off */
             scmPollSeconds: 30,
+            /** After a commit in the source control panel: ask, always or never push */
+            pushAfterCommit: 'ask',
             tabIconsEnabled: false,
             panelOpen: false,
             enabled: Object.fromEntries(MANIFESTS.map(m => [m.id, true])),

@@ -23,6 +23,16 @@ describe('parseStatus', () => {
         assert.equal(parseStatus('## release/1.2...origin/release/1.2\0', none, none).branch, 'release/1.2')
     })
 
+    it('reads the upstream and how far the branch is ahead and behind', () => {
+        const both = parseStatus('## main...origin/main [ahead 2, behind 3]\0', none, none)
+        assert.deepEqual([both.upstream, both.ahead, both.behind], ['origin/main', 2, 3])
+        const synced = parseStatus('## release/1.2...origin/release/1.2\0', none, none)
+        assert.deepEqual([synced.upstream, synced.ahead, synced.behind], ['origin/release/1.2', 0, 0])
+        assert.deepEqual(parseStatus('## main\0', none, none).upstream, '')
+        const gone = parseStatus('## main...origin/main [gone]\0', none, none)
+        assert.deepEqual([gone.upstream, gone.ahead], ['', 0])
+    })
+
     it('keeps leading spaces in file names', () => {
         assert.equal(parseStatus('## main\0 M  spaced.ts\0', none, none).changes[0].path, ' spaced.ts')
     })
