@@ -747,6 +747,14 @@ msgstr "Habilitar"
 msgid "Enable analytics"
 msgstr "Habilitar análises"
 
+#: locale/tmp-html/tabby-settings/src/components/settingsTab.component.html
+msgid "Enable crash reporting"
+msgstr "Ativar relatórios de falhas"
+
+#: locale/tmp-html/tabby-settings/src/components/settingsTab.component.html
+msgid "Sends crash dumps and error reports to the Tabby developers (Sentry)."
+msgstr "Envia despejos de falhas e relatórios de erros aos desenvolvedores do Tabby (Sentry)."
+
 #: locale/tmp-html/tabby-settings/src/components/settingsTab.component.html:87
 msgid "Enable animations"
 msgstr "Permitir animações"

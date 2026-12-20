@@ -90,6 +90,15 @@
 
                     .form-line(*ngIf='hostApp.platform !== Platform.Web')
                         .header
+                            .title(translate) Enable crash reporting
+                            .description(translate) Sends crash dumps and error reports to the Tabby developers (Sentry).
+                        toggle(
+                            [(ngModel)]='config.store.enableCrashReporting',
+                            (ngModelChange)='saveConfiguration(true)',
+                        )
+
+                    .form-line(*ngIf='hostApp.platform !== Platform.Web')
+                        .header
                             .title(translate) Automatic Updates
                             .description(translate) Enable automatic installation of updates when they become available.
                         toggle([(ngModel)]='config.store.enableAutomaticUpdates', (ngModelChange)='saveConfiguration()')

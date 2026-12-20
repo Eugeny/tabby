@@ -747,6 +747,14 @@ msgstr "Aktivieren"
 msgid "Enable analytics"
 msgstr "Anonyme Nutzungsdaten senden"
 
+#: locale/tmp-html/tabby-settings/src/components/settingsTab.component.html
+msgid "Enable crash reporting"
+msgstr "Absturzberichte aktivieren"
+
+#: locale/tmp-html/tabby-settings/src/components/settingsTab.component.html
+msgid "Sends crash dumps and error reports to the Tabby developers (Sentry)."
+msgstr "Sendet Absturzabbilder und Fehlerberichte an die Tabby-Entwickler (Sentry)."
+
 #: locale/tmp-html/tabby-settings/src/components/settingsTab.component.html:87
 msgid "Enable animations"
 msgstr "Animationen aktivieren"

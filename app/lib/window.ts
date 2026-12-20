@@ -64,7 +64,6 @@ export class Window {
             minHeight: 300,
             webPreferences: {
                 nodeIntegration: true,
-                preload: path.join(__dirname, 'sentry.js'),
                 backgroundThrottling: false,
                 contextIsolation: false,
             },
@@ -86,6 +85,10 @@ export class Window {
                 bwOptions.x = closestDisplay.bounds.width / 2 - bwOptions.width! / 2
                 bwOptions.y = closestDisplay.bounds.height / 2 - bwOptions.height! / 2
             }
+        }
+
+        if (this.configStore.enableCrashReporting ?? true) {
+            bwOptions.webPreferences!.preload = path.join(__dirname, 'sentry.js')
         }
 
         if (this.configStore.appearance?.frame === 'native') {
