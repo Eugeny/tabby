@@ -30,12 +30,16 @@ interface RepoState {
 
 /** Shortest safety check interval allowed, whatever the setting says */
 const MIN_POLL_SECONDS = 5
+/** Longest the panel shows its loader while waiting for tabs to restore */
+const LOADING_MAX_MS = 4000
+/** Shortest time the loader stays up, so it reads as a loader rather than a flicker */
+const LOADING_MIN_MS = 600
 
 /** Source control for the active terminal's repository and every repository an agent works in: diff, stage and commit */
 @Component({
     selector: 'agents-scm',
     template: `
-        <div *ngFor="let r of repos; trackBy: byRoot" class="repo">
+        <ng-container *ngIf="!loading"><div *ngFor="let r of repos; trackBy: byRoot" class="repo">
             <div class="repo-head" (click)="r.collapsed = !r.collapsed">
                 <i class="fas fa-fw" [class.fa-chevron-down]="!r.collapsed" [class.fa-chevron-right]="r.collapsed"></i>
                 <b>{{ r.repo.name }}</b>
@@ -59,7 +63,7 @@ const MIN_POLL_SECONDS = 5
                     [title]="r.staged.length ? 'Commit the staged changes' : 'Stage all changes and commit them'">
                     <i class="fas fa-check"></i> {{ r.busy ? 'Working…' : r.staged.length ? 'Commit' : 'Commit all' }}
                 </button>
-                <button class="btn btn-sm btn-primary commit" *ngIf="showSync(r)" (click)="syncRepo(r)" [disabled]="r.busy"
+                <button class="btn btn-sm btn-primary commit" *ngIf="showSync(r)" (click)="syncRepo(r, false)" [disabled]="r.busy"
                     [title]="r.upstream ? 'Sync with ' + r.upstream + ': pull ' + r.behind + ' and push ' + r.ahead + ' commit(s)' : 'Publish ' + r.repo.branch">
                     <ng-container *ngIf="r.upstream">
                         <i class="fas fa-sync-alt" [class.fa-spin]="r.busy"></i> {{ r.busy ? 'Syncing…' : 'Sync Changes' }}
@@ -96,12 +100,26 @@ const MIN_POLL_SECONDS = 5
                 </ng-container>
             </ng-container>
         </div>
-        <div class="muted none" *ngIf="!repos.length">Open a terminal inside a git repository to see its changes here.</div>
+        <div class="loading" *ngIf="loading">
+            <div class="loading-head"><i class="fas fa-circle-notch fa-spin"></i> Loading source control…</div>
+            <div class="skeleton" style="width: 70%"></div>
+            <div class="skeleton tall"></div>
+            <div class="skeleton" style="width: 55%"></div>
+            <div class="skeleton" style="width: 80%"></div>
+        </div>
+        </ng-container>
+        <div class="muted none" *ngIf="!loading && !repos.length">Open a terminal inside a git repository to see its changes here.</div>
     `,
     styles: [`
         :host { display: block; }
         .muted { opacity: .6; }
-        .repo { padding: 4px 0 8px; }
+        .repo { padding: 4px 0 8px; animation: fade-in .2s ease-out; }
+        @keyframes fade-in { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: none; } }
+        .loading { padding: 8px 12px; animation: fade-in .2s ease-out; }
+        .loading-head { font-size: 12px; opacity: .6; margin-bottom: 8px; display: flex; gap: 6px; align-items: center; }
+        .skeleton { height: 10px; margin: 6px 0; border-radius: 4px; background: linear-gradient(90deg, rgba(128,128,128,.12) 25%, rgba(128,128,128,.28) 50%, rgba(128,128,128,.12) 75%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+        .skeleton.tall { height: 26px; }
+        @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
         .repo-head { display: flex; align-items: center; gap: 6px; padding: 4px 12px; cursor: pointer; white-space: nowrap; }
         .repo-head .muted { overflow: hidden; text-overflow: ellipsis; flex: 1; font-size: 12px; }
         .sync { flex: none; cursor: pointer; opacity: .75; font-size: 11px; color: var(--bs-body-color); display: inline-flex; gap: 4px; align-items: center; text-decoration: none; }
@@ -125,6 +143,9 @@ const MIN_POLL_SECONDS = 5
 })
 export class AgentsScmComponent implements OnDestroy {
     repos: RepoState[] = []
+    /** True until the first look at the open tabs is done, so the panel never pops in from empty */
+    loading = true
+    private loadingSince = Date.now()
     letter = letter
     private states = new Map<string, RepoState>()
     private repoByCwd = new Map<string, Promise<Repo|null>>()
@@ -134,6 +155,7 @@ export class AgentsScmComponent implements OnDestroy {
     /** Kept while a non-terminal tab (such as a diff) is in front */
     private lastActive: Repo|null = null
     private log: Logger
+    private giveUp?: ReturnType<typeof setTimeout>
 
     constructor (
         private config: ConfigService,
@@ -147,6 +169,11 @@ export class AgentsScmComponent implements OnDestroy {
     ) {
         this.log = log.create('agents-scm')
         void this.refresh()
+        // Tabs may still be restoring at startup; stop showing the loader after a while regardless
+        this.giveUp = setTimeout(() => {
+            this.loading = false
+            this.cdr.detectChanges()
+        }, LOADING_MAX_MS)
         // Tabs and agents decide which repositories are listed; file watchers say when one changed
         this.sub = merge(tracker.changed$, app.activeTabChange$).pipe(auditTime(300)).subscribe(() => void this.refresh())
         // Safety net for changes a watcher can miss (network drives, WSL paths); interval from settings, 0 = off
@@ -183,6 +210,7 @@ export class AgentsScmComponent implements OnDestroy {
 
     ngOnDestroy (): void {
         this.sub.unsubscribe()
+        clearTimeout(this.giveUp)
         this.states.forEach(r => r.unwatch?.())
     }
 
@@ -371,6 +399,12 @@ export class AgentsScmComponent implements OnDestroy {
         this.refreshing = true
         try {
             const repos = await this.currentRepos()
+            // A repository not read before (a project just opened) shows the loader while its status is read
+            if (repos.some(r => !this.states.has(r.root)) && !this.loading) {
+                this.loading = true
+                this.loadingSince = Date.now()
+                this.cdr.detectChanges()
+            }
             this.repos = await Promise.all(repos.map(async repo => {
                 const state = this.states.get(repo.root) ?? { repo, staged: [], changes: [], upstream: '', ahead: 0, behind: 0, message: '', busy: false, stale: true }
                 this.states.set(repo.root, state)
@@ -392,6 +426,11 @@ export class AgentsScmComponent implements OnDestroy {
                     r.stale = true
                 }
             })
+            // Done loading once a tab exists to look at (at startup none may be restored yet)
+            if (this.loading && this.app.tabs.length) {
+                await new Promise(r => setTimeout(r, LOADING_MIN_MS - (Date.now() - this.loadingSince)))
+                this.loading = false
+            }
             this.cdr.detectChanges()
         } finally {
             this.refreshing = false
