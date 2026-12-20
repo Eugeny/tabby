@@ -15,7 +15,8 @@ import { AgentsScmComponent } from './scm'
 import { AgentsSettingsTabComponent, AgentsSettingsTabProvider, syncTabIcons } from './settings'
 
 const SCAN_THROTTLE = 500
-const ROBOT_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M2 13v2M22 13v2"/></svg>'
+// fill="none" on each shape: Tabby's toolbar CSS fills the <svg> itself, which would turn the outline into a solid head
+const ROBOT_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect fill="none" x="4" y="8" width="16" height="11" rx="3"/><path fill="none" d="M12 4v4M2 13v2M22 13v2"/><circle cx="12" cy="3.5" r="1" fill="currentColor" stroke="none"/><circle cx="9.5" cy="13.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13.5" r="1.4" fill="currentColor" stroke="none"/></svg>'
 const COUNTER_CLASS = 'tabby-agents-counter'
 
 @Injectable()

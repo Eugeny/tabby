@@ -20,10 +20,17 @@ const ROBOT = (color: string): string =>
 /** A leading symbol agents put in their title as a logo or spinner; stripped since the status dot replaces it */
 export const TITLE_GLYPH = /^[^\p{L}\p{N}\s]\s+/u
 
+export const ICON_CLASS = 'tabby-agent-icon'
+
+/** Tabby lets tab icons shrink when tabs are narrow; font icons keep their size, inline SVG logos would not */
+export const ICON_STYLE = `
+    profile-icon:has(svg.${ICON_CLASS}), .icon:has(> svg.${ICON_CLASS}) { flex: none !important; min-width: 16px !important; width: auto !important; }
+`
+
 /** Agent logo, with a status dot when a color is given */
 export function agentIcon (m: AgentManifest, color?: string): string {
     const badge = color ? `<circle cx="19" cy="19" r="5" fill="${color}" stroke="#1e1e1e" stroke-width="1.5"/>` : ''
-    return `<svg viewBox="0 0 24 24" width="16" height="16" style="vertical-align:-3px">${m.logo}${badge}</svg>`
+    return `<svg class="${ICON_CLASS}" viewBox="0 0 24 24" width="16" height="16" style="width:16px;height:16px;min-width:16px;flex:none;vertical-align:-3px">${m.logo}${badge}</svg>`
 }
 
 export const MANIFESTS: AgentManifest[] = [
@@ -83,4 +90,10 @@ export const MANIFESTS: AgentManifest[] = [
 
 export function findManifest (id: string): AgentManifest {
     return MANIFESTS.find(m => m.id === id) ?? { id, name: id, logo: ROBOT('#8b949e') }
+}
+
+/** One of our logos, e.g. left in a tab Tabby restored from a previous session */
+export function isAgentIcon (icon?: string|null): boolean {
+    // Every version of agentIcon starts this way, older ones without the class
+    return /^<svg (class="tabby-agent-icon" )?viewBox="0 0 24 24" width="16" height="16"/.test(icon ?? '')
 }

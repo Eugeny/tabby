@@ -7,7 +7,7 @@ import { Subject, filter, first, firstValueFrom, map, startWith, timeout as rxTi
 import { AppService, BaseTabComponent, ConfigService, HostWindowService, SplitTabComponent } from 'tabby-core'
 import { BaseTerminalTabComponent } from 'tabby-terminal'
 import { PTYInterface } from 'tabby-local'
-import { AgentManifest, MANIFESTS, TITLE_GLYPH, agentIcon, findManifest } from './manifests'
+import { AgentManifest, ICON_STYLE, MANIFESTS, TITLE_GLYPH, agentIcon, findManifest, isAgentIcon } from './manifests'
 import { DiffStat, FileChange, Repo, fileChanges, findRepo, formatStat, snapshot, totals } from './git'
 
 export type AgentState = 'idle' | 'working' | 'blocked' | 'done'
@@ -61,6 +61,7 @@ export interface AgentPane {
     top: BaseTabComponent|null
     savedIcon?: string|null
     idleTimer?: any
+    probeTimer?: any
     /** The raw title still names the agent */
     titleMatch: boolean
     /** Title we set ourselves after stripping the agent's glyph */
@@ -96,11 +97,17 @@ export class AgentTracker {
         pty: PTYInterface,
     ) {
         (window as any).tabbyAgents = this // for devtools
+        document.head.appendChild(Object.assign(document.createElement('style'), { textContent: ICON_STYLE }))
         this.patchSpawn(pty)
         this.serve()
         hostWindow.windowFocused$.subscribe(() => this.panes.forEach(p => this.seen(p)))
         app.activeTabChange$.subscribe(() => this.panes.forEach(p => this.seen(p)))
         config.changed$.subscribe(() => this.applySettings())
+        // Tabby restores icons and only starts a tab's terminal once it is opened, so sweep restored tabs too
+        // (split panes are restored after their tab, hence the delayed pass)
+        app.tabsChanged$.subscribe(() => this.clearStaleIcons())
+        app.activeTabChange$.subscribe(() => this.clearStaleIcons())
+        app.ready$.subscribe(() => setTimeout(() => this.clearStaleIcons(), 3000))
     }
 
     get agents (): AgentPane[] {
@@ -110,6 +117,11 @@ export class AgentTracker {
     add (terminal: BaseTerminalTabComponent<any>): AgentPane {
         const pane: AgentPane = { id: `t${this.nextId++}`, terminal, manifest: null, state: 'idle', since: Date.now(), hooked: false, probedAt: 0, top: null, titleMatch: false }
         this.panes.set(terminal, pane)
+        // Tabby saves tab icons across restarts: a logo from the last session is not the tab's own icon.
+        // Restored tabs get their icon after this point, so check again once they are set up
+        if (isAgentIcon(terminal.icon)) {
+            terminal.icon = this.ownIcon(terminal)
+        }
         return pane
     }
 
@@ -119,6 +131,7 @@ export class AgentTracker {
             return
         }
         clearTimeout(p.idleTimer)
+        clearTimeout(p.probeTimer)
         this.panes.delete(terminal)
         if (p.top) {
             this.decorate(p.top)
@@ -238,16 +251,21 @@ export class AgentTracker {
             if (m && m !== p.manifest && !p.hooked) {
                 this.attach(p, m)
                 this.scan(p)
-            } else if (!names.length && p.manifest && !p.hooked && !p.titleMatch) {
+            } else if (!names.length && p.manifest && !p.titleMatch) {
                 this.release(p)
             }
         })
+        // Quitting prints nothing afterwards, so keep checking while an agent is attached
+        clearTimeout(p.probeTimer)
+        if (p.manifest && this.panes.has(p.terminal)) {
+            p.probeTimer = setTimeout(() => void this.probe(p), PROBE_INTERVAL)
+        }
     }
 
     private attach (p: AgentPane, m: AgentManifest): void {
         p.manifest = m
         if (p.savedIcon === undefined) {
-            p.savedIcon = p.terminal.icon
+            p.savedIcon = isAgentIcon(p.terminal.icon) ? this.ownIcon(p.terminal) : p.terminal.icon
         }
         // Repository and worktree, for grouping in the panel
         void this.repoOf(p).then(() => this.changed$.next(p))
@@ -255,8 +273,27 @@ export class AgentTracker {
         this.changed$.next(p)
     }
 
+    /** Removes logos saved from a previous session from tabs and split panes that have no agent now */
+    private clearStaleIcons (): void {
+        for (const top of this.app.tabs) {
+            const panes = top instanceof SplitTabComponent ? top.getAllTabs() : [top]
+            for (const tab of [top, ...panes]) {
+                const agent = tab instanceof BaseTerminalTabComponent ? this.panes.get(tab)?.manifest : panes.some(t => this.panes.get(t as any)?.manifest)
+                if (!agent && isAgentIcon(tab.icon)) {
+                    tab.icon = tab === top && top instanceof SplitTabComponent ? panes.map(t => this.ownIcon(t as any)).find(Boolean) ?? null : this.ownIcon(tab as any)
+                }
+            }
+        }
+    }
+
+    /** The icon the tab would have without us: its profile's */
+    private ownIcon (terminal: BaseTerminalTabComponent<any>): string|null {
+        return (terminal as any).profile?.icon ?? null
+    }
+
     private release (p: AgentPane): void {
         clearTimeout(p.idleTimer)
+        clearTimeout(p.probeTimer)
         if (p.savedIcon !== undefined) {
             p.terminal.icon = p.savedIcon
             p.savedIcon = undefined
