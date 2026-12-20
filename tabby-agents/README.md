@@ -2,21 +2,32 @@
 
 Agent awareness for Tabby. Tracks Claude Code, Codex, Gemini CLI, OpenCode, Copilot CLI and Aider in every tab and split pane.
 
-- **Tab logo and color**: the agent's logo replaces the tab icon. The tab color shows the most urgent state among its panes: blocked (red), done (green) or working (amber). Your own icon and color come back when the agent exits.
+## Features
+
+- **Tab logo and color**: the agent's logo (with a status dot) replaces the tab icon. The tab color shows the most urgent state among its panes: blocked (red), done (green) or working (amber). Your own icon and color come back when the agent exits.
 - **Notifications** when an agent needs input or finishes while you're looking elsewhere. Click one to jump to the pane.
-- **Ctrl-Alt-A** jumps to the next agent that needs you (blocked first, then oldest).
-- **Toolbar menu**: every agent with its state, a prompt broadcast to all idle agents, and Claude Code hook install.
-- **CLI / API** for orchestrating agents from any Tabby pane: `tabby-agent list | get | prompt [--wait] | wait | focus | report`.
+- **Side panel** (toolbar robot button or Ctrl-Alt-P), docked next to the terminals in every tab layout:
+  - agents grouped by repository and worktree, with their state, current or last activity, and the files their last turn changed
+  - source control for the active terminal's repository and every agent's: staged and unstaged changes, stage/unstage, discard (asks first), commit (Ctrl+Enter; "Commit all" when nothing is staged)
+- **Diff view**: click a file for its diff with old/new line numbers and colored added/removed lines.
+- **Per-turn changes**: each turn's changes are measured with a snapshot of the working tree on a temporary copy of the index. Your real index is never touched.
+- **Hotkeys**: Ctrl-Alt-A jumps to the next agent that needs you (blocked first, then oldest), Ctrl-Alt-L searches agents (and sends one prompt to all idle agents).
+- **Settings → Agents**: display toggles, per-agent switches, Claude Code hook install/remove, custom review command.
+- **CLI**: `tabby-agent list | get | prompt [--wait] | wait | focus | report` from any Tabby pane.
 
 ## Detection
 
 | Source | How |
 |---|---|
-| Hooks (Claude Code) | Every transition is reported over a per-window socket. Screen heuristics are skipped. |
-| Process | Child processes of local shells, probed at most every 4s, and only while the pane prints output |
-| Title / screen | The last 15 lines are matched against per-agent patterns (works over SSH), throttled to 2 scans/s |
+| Hooks (Claude Code), `notify` (Codex) | Every state change is reported over the window's socket; screen heuristics are skipped |
+| Process | Child processes of local shells, at most every 4s, while the pane prints output or an agent is attached |
+| Title / screen | Lines around the cursor matched against per-agent patterns (works over SSH), at most 2 scans/s |
 
-Each local shell gets `TABBY_AGENT_PANE` and `TABBY_AGENT_SOCK`, so hooks reach the exact pane.
+Claude Code is tested live. The other agents rely on process and screen patterns that still need testing against their current versions.
+
+## Claude Code hooks
+
+Settings → Agents → Claude Code → **Install**. This adds hook entries to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`) and keeps a backup next to it. Restart running Claude Code sessions afterwards.
 
 ## Codex
 
@@ -25,11 +36,51 @@ Each local shell gets `TABBY_AGENT_PANE` and `TABBY_AGENT_SOCK`, so hooks reach 
 notify = ["node", "<plugin>/bin/tabby-agent.js", "hook", "codex"]
 ```
 
-## Build
+## CLI
+
+Tabby adds the CLI to the end of `PATH` in every local tab opened after the plugin loaded, so it never shadows your own commands:
 
 ```sh
-yarn install --ignore-scripts   # in the repo root, app/, tabby-core, tabby-terminal, tabby-local
-cd tabby-agents && ../node_modules/.bin/webpack
+tabby-agent list
+tabby-agent prompt <pane> "run the tests" --wait
+tabby-agent wait <pane> --until idle --timeout 600000
 ```
 
-Install by copying `package.json`, `dist` and `bin` to `%APPDATA%/tabby/plugins/node_modules/tabby-agents`.
+## Security
+
+- Every Tabby window listens on its own socket: a named pipe on Windows, a Unix socket with owner-only permissions elsewhere. The name includes random characters, so another process can't create it first.
+- Every request must carry the window's random token. Tabby passes it only to its own shells (`TABBY_AGENT_TOKEN`), and the plugin compares it in constant time. Requests over 1 MB, or not sent within 10 s, are dropped.
+- Git runs without a shell and file paths are passed after `--`. Background reads use `--no-optional-locks`, so they never block your own git commands or an agent's.
+
+## Performance
+
+- Source control updates from a file watcher, 300 ms after a burst of changes settles. A safety check (default 30 s, Settings > Agents, 0 turns it off) catches what watchers can miss, such as network drives and WSL paths, and runs only while Tabby has focus.
+- Screen scans are throttled per pane, and process checks run only while needed.
+- Measured on Windows: under 1.5% of the renderer's main thread with the panel open.
+
+## Development
+
+```sh
+yarn install --ignore-scripts   # in the repo root, app/, tabby-core, tabby-terminal, tabby-local, tabby-settings
+cd tabby-agents
+../node_modules/.bin/webpack    # build
+npm test                        # unit and integration tests (needs git on PATH)
+```
+
+The tests also run as part of the repo's `npm run test:unit`. They cover state transitions, screen reading, git parsing and operations on a real repository, the watcher, socket authentication and the CLI, and pass on Windows and Linux.
+
+Install by copying `package.json`, `dist` and `bin` to `%APPDATA%/tabby/plugins/node_modules/tabby-agents` (`~/.config/tabby/plugins/node_modules/` on Linux, `~/Library/Application Support/tabby/plugins/node_modules/` on macOS).
+
+### Layout
+
+| File | Role |
+|---|---|
+| `tracker.ts` | Detection, tab decoration, notifications, RPC handling |
+| `state.ts` | State transitions and screen reading (pure, unit tested) |
+| `server.ts` | Authenticated socket server, shell environment |
+| `git.ts` | Git commands and output parsing |
+| `watch.ts` | Debounced repository watcher |
+| `diff.ts`, `files.ts` | Diff parsing, shared file-list helpers |
+| `ui.ts`, `panel.ts`, `scm.ts`, `changes.ts` | Shared actions, side panel, source control, diff tab |
+| `settings.ts`, `hooks.ts` | Settings page, Claude Code hook install |
+| `bin/tabby-agent.js` | CLI and hook entry point (`tabby-agent`, `tabby-agent.cmd` launchers) |

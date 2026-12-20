@@ -7,15 +7,25 @@ import * as path from 'path'
 export interface Repo { root: string, gitDir: string, name: string, branch: string }
 export interface DiffStat { files: number, added: number, removed: number }
 export interface FileChange { path: string, status: 'A'|'M'|'D'|'U', added: number, removed: number, staged?: boolean, untracked?: boolean }
+export interface WorkingChanges { branch: string, staged: FileChange[], changes: FileChange[] }
+interface LineCount { added: number, removed: number }
 
-/** Runs git; fails with git's own message. `diffExit` accepts exit code 1, which `diff --no-index` uses for "files differ" */
-function git (cwd: string, args: string[], env?: Record<string, string>, diffExit = false): Promise<string> {
+interface GitOptions {
+    env?: Record<string, string>
+    /** Accept exit code 1, which `diff --no-index` uses for "files differ" */
+    diffExit?: boolean
+    /** Keep the output as is: NUL-separated output may start or end with significant spaces */
+    raw?: boolean
+}
+
+/** Runs git without a shell; fails with git's own message */
+function git (cwd: string, args: string[], options: GitOptions = {}): Promise<string> {
     return new Promise((resolve, reject) => execFile(
         // Background reads must not take index.lock, or the user's and agents' own git commands could fail
         'git', ['--no-optional-locks', ...args],
-        { cwd, env: env && { ...process.env, ...env }, windowsHide: true, maxBuffer: 8 << 20 },
-        (error, stdout, stderr) => !error || diffExit && error.code === 1
-            ? resolve(stdout.trim())
+        { cwd, env: options.env && { ...process.env, ...options.env }, windowsHide: true, maxBuffer: 32 << 20 },
+        (error, stdout, stderr) => !error || options.diffExit && error.code === 1
+            ? resolve(options.raw ? stdout : stdout.trim())
             : reject(new Error(stderr.trim() || error.message)),
     ))
 }
@@ -42,31 +52,45 @@ export async function snapshot (repo: Repo): Promise<string> {
     const index = path.join(os.tmpdir(), `tabby-agents-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.index`)
     try {
         await fs.promises.copyFile(path.join(repo.gitDir, 'index'), index).catch(() => null)
-        await git(repo.root, ['add', '-A'], { GIT_INDEX_FILE: index })
-        return await git(repo.root, ['write-tree'], { GIT_INDEX_FILE: index })
+        await git(repo.root, ['add', '-A'], { env: { GIT_INDEX_FILE: index } })
+        return await git(repo.root, ['write-tree'], { env: { GIT_INDEX_FILE: index } })
     } finally {
         fs.promises.unlink(index).catch(() => null)
     }
 }
 
-function numstat (out: string): Map<string, { added: number, removed: number }> {
-    return new Map(out.split('\n').filter(Boolean).map(l => {
-        const [added, removed, file] = l.split('\t')
-        return [file, { added: parseInt(added) || 0, removed: parseInt(removed) || 0 }]
-    }))
+/** `diff --numstat -z` output: "added<TAB>removed<TAB>path<NUL>" per file, "-" counts for binary files */
+export function parseNumstat (out: string): Map<string, LineCount> {
+    const counts = new Map<string, LineCount>()
+    for (const entry of out.split('\0')) {
+        const [added, removed, ...file] = entry.split('\t')
+        if (file.length) {
+            counts.set(file.join('\t'), { added: parseInt(added) || 0, removed: parseInt(removed) || 0 })
+        }
+    }
+    return counts
+}
+
+/** `diff --name-status -z` output: "<status><NUL><path><NUL>" per file */
+export function parseNameStatus (out: string, counts: Map<string, LineCount>): FileChange[] {
+    const parts = out.split('\0')
+    const files: FileChange[] = []
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+        if (parts[i]) {
+            const status = parts[i].startsWith('T') ? 'M' : parts[i][0] as FileChange['status']
+            files.push({ path: parts[i + 1], status, ...counts.get(parts[i + 1]) ?? { added: 0, removed: 0 } })
+        }
+    }
+    return files
 }
 
 /** Changed files between two trees with their status and line counts (binary files count 0 lines) */
 export async function fileChanges (repo: Repo, from: string, to: string): Promise<FileChange[]> {
     const [status, stats] = await Promise.all([
-        git(repo.root, ['diff', '--no-renames', '--name-status', from, to]),
-        git(repo.root, ['diff', '--no-renames', '--numstat', from, to]),
+        git(repo.root, ['diff', '--no-renames', '-z', '--name-status', from, to], { raw: true }),
+        git(repo.root, ['diff', '--no-renames', '-z', '--numstat', from, to], { raw: true }),
     ])
-    const counts = numstat(stats)
-    return status.split('\n').filter(Boolean).map(l => {
-        const [code, file] = l.split('\t')
-        return { path: file, status: code[0] as FileChange['status'], ...counts.get(file) ?? { added: 0, removed: 0 } }
-    })
+    return parseNameStatus(status, parseNumstat(stats))
 }
 
 export function totals (files: FileChange[]): DiffStat {
@@ -81,21 +105,18 @@ export function formatStat (s: DiffStat): string {
     return `${s.files} file${s.files === 1 ? '' : 's'}, +${s.added} −${s.removed}`
 }
 
-const STATUS: Record<string, FileChange['status']|undefined> = { M: 'M', T: 'M', A: 'A', D: 'D', U: 'U', '?': 'A' }
+const STATUS: Partial<Record<string, FileChange['status']>> = { M: 'M', T: 'M', A: 'A', D: 'D', U: 'U', '?': 'A' }
 
-/** Staged and unstaged changes of the working tree, like a source control view */
-export async function workingChanges (repo: Repo): Promise<{ branch: string, staged: FileChange[], changes: FileChange[] }> {
-    const [out, unstagedCounts, stagedCounts] = await Promise.all([
-        git(repo.root, ['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=all', '--no-renames']),
-        git(repo.root, ['diff', '--numstat', '--no-renames']),
-        git(repo.root, ['diff', '--cached', '--numstat', '--no-renames']).catch(() => ''),
-    ])
-    const counts = [numstat(stagedCounts), numstat(unstagedCounts)]
+/**
+ * `status --porcelain=v1 -z --branch` output: a "## <branch>..." header, then "XY <path>" entries
+ * (X: index, Y: working tree). A file can appear in both lists when only part of it is staged.
+ */
+export function parseStatus (out: string, stagedCounts: Map<string, LineCount>, unstagedCounts: Map<string, LineCount>): WorkingChanges {
+    const [head = '', ...entries] = out.split('\0').filter(Boolean)
+    // "## main...origin/main [ahead 1]", "## No commits yet on main" or "## HEAD (no branch)"
+    const branch = head.slice(3).replace(/^No commits yet on /, '').split(/\.\.\.| /)[0]
     const staged: FileChange[] = []
     const changes: FileChange[] = []
-    const [head, ...entries] = out.split('\0').filter(Boolean)
-    // "## main...origin/main [ahead 1]", "## No commits yet on main" or "## HEAD (no branch)"
-    const branch = /^## (?:No commits yet on )?([^.\s]+(?:\.(?!\.)[^.\s]*)*)/.exec(head)?.[1] ?? ''
     for (const entry of entries) {
         const [x, y, file] = [entry[0], entry[1], entry.slice(3)]
         const conflict = x === 'U' || y === 'U' || x + y === 'AA' || x + y === 'DD'
@@ -104,7 +125,7 @@ export async function workingChanges (repo: Repo): Promise<{ branch: string, sta
             status: conflict ? 'U' : STATUS[code] ?? 'M',
             staged: isStaged,
             untracked: code === '?',
-            ...counts[isStaged ? 0 : 1].get(file) ?? { added: 0, removed: 0 },
+            ...(isStaged ? stagedCounts : unstagedCounts).get(file) ?? { added: 0, removed: 0 },
         })
         if (conflict) {
             changes.push(row('U', false))
@@ -120,10 +141,21 @@ export async function workingChanges (repo: Repo): Promise<{ branch: string, sta
     return { branch: branch === 'HEAD' ? '' : branch, staged, changes }
 }
 
+/** Staged and unstaged changes of the working tree, like a source control view */
+export async function workingChanges (repo: Repo): Promise<WorkingChanges> {
+    const [out, unstaged, staged] = await Promise.all([
+        git(repo.root, ['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=all', '--no-renames'], { raw: true }),
+        git(repo.root, ['diff', '--numstat', '-z', '--no-renames'], { raw: true }),
+        // Fails before the first commit (no HEAD to compare the index with)
+        git(repo.root, ['diff', '--cached', '--numstat', '-z', '--no-renames'], { raw: true }).catch(() => ''),
+    ])
+    return parseStatus(out, parseNumstat(staged), parseNumstat(unstaged))
+}
+
 /** Diff of one working tree file: staged (index vs HEAD), unstaged (files vs index) or a new untracked file */
 export function workingPatch (repo: Repo, f: FileChange): Promise<string> {
     if (f.untracked) {
-        return git(repo.root, ['diff', '--no-color', '--no-index', '--', '/dev/null', f.path], undefined, true)
+        return git(repo.root, ['diff', '--no-color', '--no-index', '--', '/dev/null', f.path], { diffExit: true })
     }
     return git(repo.root, ['diff', '--no-color', '--no-renames', ...f.staged ? ['--cached'] : [], '--', f.path])
 }

@@ -1,69 +1,11 @@
 import * as path from 'path'
 import { Component, Injector, Input, OnInit } from '@angular/core'
-import { Subject } from 'rxjs'
 import { BaseTabComponent } from 'tabby-core'
 import { FileChange, totals, formatStat } from './git'
+import { DiffLine, parsePatch } from './diff'
+import { ChangeView, FILE_STYLES, describeChange, letter, sameFile, selection$ } from './files'
 
-interface DiffLine { kind: 'hunk'|'add'|'del'|'ctx', oldNo?: number, newNo?: number, text: string }
-
-const MAX_LINES = 5000
-
-/** What a changes tab shows: a list of files and how to get each one's diff */
-export interface ChangeView {
-    /** Identifies the view, so opening the same one again reuses its tab */
-    key: string
-    title: string
-    subtitle: string
-    list: FileChange[]
-    patch: (f: FileChange) => Promise<string>
-}
-
-/** Fires when a changes tab shows another file, so the panel can highlight it */
-export const selection$ = new Subject<void>()
-
-/** VS Code's letters: U untracked, A added, M modified, D deleted, ! conflict */
-export function letter (f: FileChange): string {
-    return f.untracked ? 'U' : f.status === 'U' ? '!' : f.status
-}
-
-/** Row styles shared by the panel and the changes tab: name and letter colored by status, deleted names struck through */
-export const FILE_STYLES = `
-    .s-U, .s-A { color: #73c991; } .s-M { color: #e2c08d; } .s-D { color: #e5534b; } .s-\\! { color: #c586c0; }
-    .name.s-D { text-decoration: line-through; }
-    .letter { width: 14px; flex: none; text-align: center; font-weight: 700; font-size: 11.5px; }
-    .add { color: #3fb950; font-size: 11.5px; } .del { color: #f85149; font-size: 11.5px; }
-`
-
-export const sameFile = (a?: FileChange, b?: FileChange): boolean => !!a && !!b && a.path === b.path && !!a.staged === !!b.staged
-
-/** Unified diff to rows with old/new line numbers */
-function parsePatch (patch: string): DiffLine[] {
-    const lines: DiffLine[] = []
-    let oldNo = 0
-    let newNo = 0
-    let inHunk = false
-    for (const text of patch.split('\n')) {
-        const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(text)
-        if (hunk) {
-            oldNo = +hunk[1]
-            newNo = +hunk[2]
-            inHunk = true
-            lines.push({ kind: 'hunk', text })
-        } else if (!inHunk || text.startsWith('\\')) {
-            continue
-        } else if (text.startsWith('+')) {
-            lines.push({ kind: 'add', newNo: newNo++, text: text.slice(1) })
-        } else if (text.startsWith('-')) {
-            lines.push({ kind: 'del', oldNo: oldNo++, text: text.slice(1) })
-        } else {
-            lines.push({ kind: 'ctx', oldNo: oldNo++, newNo: newNo++, text: text.slice(1) })
-        }
-        if (lines.length >= MAX_LINES) {
-            break
-        }
-    }
-    return lines
-}
+export { ChangeView }
 
 /** A tab listing changed files (of an agent's turn or the working tree), with a colored diff of the selected one */
 @Component({
@@ -88,10 +30,12 @@ function parsePatch (patch: string): DiffLine[] {
         <div class="diff">
             <div class="path">{{ selected?.path }} <span class="muted" *ngIf="selected">{{ label(selected) }}{{ listed ? '' : ' · ' + view.subtitle }}</span></div>
             <div class="muted empty" *ngIf="!selected && !listed">No changes left in this file (committed or reverted)</div>
-            <div class="muted empty" *ngIf="selected && !lines.length">{{ loading ? 'Loading…' : 'No text changes (binary or empty file)' }}</div>
+            <div class="error empty" *ngIf="error">Could not load the diff: {{ error }}</div>
+            <div class="muted empty" *ngIf="selected && !lines.length && !error">{{ loading ? 'Loading…' : 'No text changes (binary or empty file)' }}</div>
             <div *ngFor="let l of lines" class="line" [ngClass]="l.kind">
                 <span class="no">{{ l.oldNo }}</span><span class="no">{{ l.newNo }}</span><span class="code">{{ l.text }}</span>
             </div>
+            <div class="muted empty" *ngIf="truncated">Showing the first {{ lines.length }} lines of a long diff</div>
         </div>
     `,
     styles: [`
@@ -108,6 +52,7 @@ function parsePatch (patch: string): DiffLine[] {
         .diff { flex: 1; overflow: auto; font-family: var(--bs-font-monospace, monospace); font-size: 12px; }
         .path { position: sticky; top: 0; padding: 8px 12px; background: var(--bs-body-bg); border-bottom: 1px solid rgba(128,128,128,.25); font-weight: 600; }
         .empty { padding: 12px; }
+        .error { color: #f85149; white-space: pre-wrap; }
         .line { display: flex; white-space: pre; width: max-content; min-width: 100%; }
         .no { width: 48px; flex: none; text-align: right; padding-right: 8px; opacity: .45; user-select: none; }
         .code { padding-left: 8px; }
@@ -122,6 +67,8 @@ export class ChangesTabComponent extends BaseTabComponent implements OnInit {
     /** False for a single file's diff opened from the panel, which already lists the files */
     @Input() listed = true
     lines: DiffLine[] = []
+    truncated = false
+    error?: string
     loading = false
     letter = letter
 
@@ -152,8 +99,7 @@ export class ChangesTabComponent extends BaseTabComponent implements OnInit {
     }
 
     label (f: FileChange): string {
-        const what = f.untracked ? 'New file (untracked)' : { A: 'New file', M: 'Modified', D: 'Deleted', U: 'Conflict' }[f.status]
-        return f.staged === undefined ? what : `${what} · ${f.staged ? 'staged' : 'not staged'}`
+        return describeChange(f)
     }
 
     base (file: string): string {
@@ -171,17 +117,26 @@ export class ChangesTabComponent extends BaseTabComponent implements OnInit {
         if (!this.listed) {
             this.setTitle(f ? `Diff · ${path.basename(f.path)}` : this.view.title)
         }
+        this.error = undefined
         if (!f) {
             this.lines = []
+            this.truncated = false
             return
         }
         if (!quiet) {
             this.loading = true
             this.lines = []
         }
-        const lines = parsePatch(await this.view.patch(f).catch(() => ''))
+        let patch = ''
+        try {
+            patch = await this.view.patch(f)
+        } catch (e: any) {
+            if (this.selected === f) {
+                this.error = e.message
+            }
+        }
         if (this.selected === f) {
-            this.lines = lines
+            ({ lines: this.lines, truncated: this.truncated } = parsePatch(patch))
             this.loading = false
         }
     }

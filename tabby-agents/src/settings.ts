@@ -51,10 +51,16 @@ export function syncTabIcons (config: ConfigService): void {
         <h3 class="mt-4">Claude Code</h3>
         <div class="form-line">
             <div class="header">
-                <div class="title">Hooks {{ hooksInstalled ? 'installed' : 'not installed' }}</div>
+                <div class="title">
+                    Hooks
+                    <span class="badge ms-2" [class.bg-success]="hooksInstalled" [class.bg-secondary]="!hooksInstalled">{{ hooksInstalled ? 'Installed' : 'Not installed' }}</span>
+                </div>
                 <div class="description">Exact states and folders from Claude Code instead of reading the screen. Edits ~/.claude/settings.json and keeps a backup; restart running sessions afterwards.</div>
             </div>
-            <button class="btn btn-secondary" (click)="toggleHooks()">{{ hooksInstalled ? 'Remove' : 'Install' }}</button>
+            <button class="btn hooks-button" [class.btn-primary]="!hooksInstalled" [class.btn-outline-danger]="hooksInstalled" (click)="toggleHooks()">
+                <i class="fas fa-fw" [class.fa-plug]="!hooksInstalled" [class.fa-trash-alt]="hooksInstalled"></i>
+                {{ hooksInstalled ? 'Remove' : 'Install' }}
+            </button>
         </div>
 
         <h3 class="mt-4">Changes</h3>
@@ -65,7 +71,18 @@ export function syncTabIcons (config: ConfigService): void {
             </div>
             <input class="form-control" placeholder="git diff of the last turn" [(ngModel)]="config.store.agents.reviewCommand" (ngModelChange)="config.save()">
         </div>
+        <div class="form-line">
+            <div class="header">
+                <div class="title">Source control safety check</div>
+                <div class="description">Seconds between extra checks of the panel's repositories while Tabby has focus. File changes already refresh the list instantly; this catches what a file watcher can miss (network drives, WSL). 0 turns it off, minimum 5.</div>
+            </div>
+            <input class="form-control" type="number" min="0" step="5" style="max-width: 100px" [(ngModel)]="config.store.agents.scmPollSeconds" (ngModelChange)="config.save()">
+        </div>
     `,
+    styles: [`
+        .hooks-button { flex: none; min-width: 110px; margin-left: 16px; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+        .badge { font-size: 11px; font-weight: 600; vertical-align: 1px; }
+    `],
 })
 export class AgentsSettingsTabComponent {
     options = OPTIONS

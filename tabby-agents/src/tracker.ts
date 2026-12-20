@@ -1,35 +1,20 @@
-import * as fs from 'fs'
-import * as net from 'net'
-import * as os from 'os'
 import * as path from 'path'
 import { Injectable, NgZone } from '@angular/core'
 import { Subject, filter, first, firstValueFrom, map, startWith, timeout as rxTimeout } from 'rxjs'
-import { AppService, BaseTabComponent, ConfigService, HostWindowService, SplitTabComponent } from 'tabby-core'
+import { AppService, BaseTabComponent, ConfigService, HostWindowService, LogService, Logger, SplitTabComponent } from 'tabby-core'
 import { BaseTerminalTabComponent } from 'tabby-terminal'
 import { PTYInterface } from 'tabby-local'
 import { AgentManifest, ICON_STYLE, MANIFESTS, TITLE_GLYPH, agentIcon, findManifest, isAgentIcon } from './manifests'
 import { DiffStat, FileChange, Repo, fileChanges, findRepo, formatStat, snapshot, totals } from './git'
+import { makeLauncherExecutable, newToken, serve, shellEnv, socketPath } from './server'
+import { AgentState, nextState, readScreen, shouldNotify, tabState, turnEnded, turnStarted } from './state'
 
-export type AgentState = 'idle' | 'working' | 'blocked' | 'done'
+export { AgentState }
 
-/** Tab color priority when a tab holds several agents */
-const PRIORITY: AgentState[] = ['blocked', 'done', 'working']
 const SCAN_LINES = 15
 const PROBE_INTERVAL = 4000
 /** A screen-detected agent must look idle this long before it counts as finished (spinner gaps) */
 const IDLE_GRACE = 1500
-
-/**
- * The screen line behind a state, e.g. "Running tests…" from "✻ Running tests… (esc to interrupt)".
- * For a question, the two lines above it name what needs approval.
- */
-function screenActivity (text: string, pattern: RegExp, linesAbove: number): string|undefined {
-    const lines = text.split('\n').filter(l => l.trim())
-    const i = lines.findIndex(l => pattern.test(l))
-    return i < 0 ? undefined : lines.slice(Math.max(0, i - linesAbove), i + 1)
-        .map(l => l.replace(/[│╭╮╰╯─┃━]|\(?esc to [^)]*\)?/gi, '').replace(/^[^\p{L}\p{N}$]+/u, '').trim())
-        .filter(Boolean).join(' · ').slice(0, 160) || undefined
-}
 
 /** A terminal's folder. On Windows Tabby reports none while the shell is still where it started, so fall back to that */
 export async function terminalCwd (terminal: BaseTerminalTabComponent<any>): Promise<string|null> {
@@ -80,9 +65,10 @@ export interface AgentPane {
 @Injectable({ providedIn: 'root' })
 export class AgentTracker {
     readonly changed$ = new Subject<AgentPane>()
-    readonly socket = process.platform === 'win32'
-        ? `\\\\.\\pipe\\tabby-agents-${process.pid}`
-        : path.join(os.tmpdir(), `tabby-agents-${process.pid}.sock`)
+    readonly socket = socketPath()
+    /** Shells get it in their environment; requests without it are refused */
+    private readonly token = newToken()
+    private log: Logger
 
     private panes = new Map<BaseTerminalTabComponent<any>, AgentPane>()
     private envIds = new WeakMap<object, string>()
@@ -95,11 +81,15 @@ export class AgentTracker {
         private zone: NgZone,
         private hostWindow: HostWindowService,
         pty: PTYInterface,
+        log: LogService,
     ) {
-        (window as any).tabbyAgents = this // for devtools
+        this.log = log.create('agents')
+        ;(window as any).tabbyAgents = this // for devtools
         document.head.appendChild(Object.assign(document.createElement('style'), { textContent: ICON_STYLE }))
         this.patchSpawn(pty)
-        this.serve()
+        makeLauncherExecutable()
+        serve(this.socket, this.token, req => this.zone.run(() => this.handle(req)), e => this.log.error('socket:', e))
+            .catch(e => this.log.error('Could not start the agent socket; hooks and the CLI will not work:', e))
         hostWindow.windowFocused$.subscribe(() => this.panes.forEach(p => this.seen(p)))
         app.activeTabChange$.subscribe(() => this.panes.forEach(p => this.seen(p)))
         config.changed$.subscribe(() => this.applySettings())
@@ -170,10 +160,8 @@ export class AgentTracker {
             return
         }
         const text = this.screenText(p)
-        const next: AgentState = m.blocked?.test(text) ? 'blocked' : m.working?.test(text) ? 'working' : 'idle'
-        p.activity = next === 'blocked' ? screenActivity(text, m.blocked!, 2)
-            : next === 'working' ? screenActivity(text, m.working!, 0)
-                : p.state === 'blocked' ? undefined : p.activity
+        const { state: next, activity } = readScreen(m, text, p.state, p.activity)
+        p.activity = activity
         if (next === 'idle' && p.state === 'working' && !confirmIdle) {
             p.idleTimer ??= setTimeout(() => {
                 p.idleTimer = undefined
@@ -303,15 +291,10 @@ export class AgentTracker {
         this.changed$.next(p)
     }
 
-    private update (p: AgentPane, state: AgentState): void {
+    private update (p: AgentPane, reported: AgentState): void {
         const inView = this.inView(p)
-        if (state === 'idle' && p.state === 'done') {
-            return
-        }
-        if (state === 'idle' && (p.state === 'working' || p.state === 'blocked') && !inView) {
-            state = 'done'
-        }
-        if (state === p.state) {
+        const state = nextState(p.state, reported, inView)
+        if (!state) {
             return
         }
         const prev = p.state
@@ -319,12 +302,11 @@ export class AgentTracker {
         p.since = Date.now()
         this.redecorate(p)
         this.changed$.next(p)
-        const turnEnd = (state === 'idle' || state === 'done') && (prev === 'working' || prev === 'blocked')
-        if (state === 'working' && (prev === 'idle' || prev === 'done') && this.config.store.agents.trackChanges) {
+        if (turnStarted(prev, state) && this.config.store.agents.trackChanges) {
             this.startTurn(p)
         }
-        const notify = (state === 'blocked' || state === 'done') && !inView ? () => this.notify(p) : () => null
-        if (turnEnd) {
+        const notify = shouldNotify(state, inView) ? () => this.notify(p) : () => null
+        if (turnEnded(prev, state)) {
             void this.endTurn(p).then(notify)
         } else {
             notify()
@@ -351,7 +333,9 @@ export class AgentTracker {
                 p.changes = { ...totals(list), list, repo: base.repo, from: base.tree, to }
                 this.changed$.next(p)
             })
-        } catch { }
+        } catch (e) {
+            this.log.warn('Could not measure the turn\'s changes:', e)
+        }
     }
 
     private async repoOf (p: AgentPane): Promise<Repo|null> {
@@ -440,7 +424,7 @@ export class AgentTracker {
     /** Colors a tab by its most urgent agent, restoring the user's color afterwards */
     private decorate (top: BaseTabComponent): void {
         const states = this.agents.filter(a => a.top === top).map(a => a.state)
-        const state = this.config.store.agents.decorateTabs ? PRIORITY.find(s => states.includes(s)) : undefined
+        const state = this.config.store.agents.decorateTabs ? tabState(states) : undefined
         if (state) {
             if (!this.savedColors.has(top)) {
                 this.savedColors.set(top, top.color)
@@ -452,12 +436,12 @@ export class AgentTracker {
         }
     }
 
-    /** Gives every local shell its pane id and the socket, so hooks and the CLI can address it */
+    /** Gives every local shell its pane id, the socket and the token, so hooks and the CLI can address it, and puts the CLI on PATH */
     private patchSpawn (pty: PTYInterface): void {
         const spawn = pty.spawn.bind(pty)
         pty.spawn = async (command: string, args: string[], options: any) => {
             const id = `p${process.pid}-${this.nextId++}`
-            options.env = { ...options.env, TABBY_AGENT_PANE: id, TABBY_AGENT_SOCK: this.socket }
+            options.env = shellEnv(options.env ?? {}, { TABBY_AGENT_PANE: id, TABBY_AGENT_SOCK: this.socket, TABBY_AGENT_TOKEN: this.token })
             const proxy = await spawn(command, args, options)
             this.envIds.set(proxy, id)
             return proxy
@@ -475,27 +459,6 @@ export class AgentTracker {
             }
         }
         throw new Error(`no such pane: ${id}`)
-    }
-
-    /** One newline-terminated JSON request per connection, one JSON response */
-    private serve (): void {
-        if (process.platform !== 'win32') {
-            try { fs.unlinkSync(this.socket) } catch { }
-        }
-        net.createServer(conn => {
-            let buf = ''
-            conn.on('error', () => null)
-            conn.on('data', chunk => {
-                buf += chunk
-                if (!buf.includes('\n')) {
-                    return
-                }
-                Promise.resolve()
-                    .then(() => this.zone.run(() => this.handle(JSON.parse(buf))))
-                    .catch(e => ({ error: e.message ?? String(e) }))
-                    .then(r => conn.end(JSON.stringify(r ?? {}) + '\n'))
-            })
-        }).on('error', e => console.error('[tabby-agents]', e)).listen(this.socket)
     }
 
     private async handle (req: any): Promise<any> {

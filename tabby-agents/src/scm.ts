@@ -1,14 +1,15 @@
 import * as path from 'path'
 import { pathToFileURL } from 'url'
 import { ChangeDetectorRef, Component, OnDestroy } from '@angular/core'
-import { Subscription, auditTime, interval, merge } from 'rxjs'
+import { EMPTY, Subscription, auditTime, distinctUntilChanged, interval, map, merge, startWith, switchMap } from 'rxjs'
 import { ToastrService } from 'ngx-toastr'
-import { AppService, PlatformService, SplitTabComponent } from 'tabby-core'
+import { AppService, ConfigService, LogService, Logger, PlatformService, SplitTabComponent } from 'tabby-core'
 import { BaseTerminalTabComponent } from 'tabby-terminal'
 import { AgentTracker, terminalCwd } from './tracker'
 import { FileChange, Repo, commit, discard, findRepo, stage, unstage, workingChanges, workingPatch } from './git'
-import { ChangeView, FILE_STYLES, letter, selection$ } from './changes'
+import { ChangeView, FILE_STYLES, letter, selection$ } from './files'
 import { AgentsUI } from './ui'
+import { watchRepo } from './watch'
 
 interface RepoState {
     repo: Repo
@@ -18,9 +19,13 @@ interface RepoState {
     busy: boolean
     error?: string
     collapsed?: boolean
+    /** Files changed since the last `git status`, or never read yet */
+    stale: boolean
+    unwatch?: () => void
 }
 
-const POLL_MS = 3000
+/** Shortest safety check interval allowed, whatever the setting says */
+const MIN_POLL_SECONDS = 5
 
 /** Source control for the active terminal's repository and every repository an agent works in: diff, stage and commit */
 @Component({
@@ -103,6 +108,7 @@ export class AgentsScmComponent implements OnDestroy {
     private again = false
     /** Kept while a non-terminal tab (such as a diff) is in front */
     private lastActive: Repo|null = null
+    private log: Logger
 
     constructor (
         public ui: AgentsUI,
@@ -111,18 +117,33 @@ export class AgentsScmComponent implements OnDestroy {
         private toastr: ToastrService,
         private platform: PlatformService,
         private cdr: ChangeDetectorRef,
+        log: LogService,
+        config: ConfigService,
     ) {
+        this.log = log.create('agents-scm')
         void this.refresh()
-        // Polls only while Tabby has focus, so a background window costs nothing
-        this.sub = merge(tracker.changed$, app.activeTabChange$, interval(POLL_MS))
-            .pipe(auditTime(300))
-            .subscribe(() => document.hasFocus() && void this.refresh())
+        // Tabs and agents decide which repositories are listed; file watchers say when one changed
+        this.sub = merge(tracker.changed$, app.activeTabChange$).pipe(auditTime(300)).subscribe(() => void this.refresh())
+        // Safety net for changes a watcher can miss (network drives, WSL paths); interval from settings, 0 = off
+        const poll$ = config.changed$.pipe(
+            startWith(null),
+            map(() => Number(config.store.agents.scmPollSeconds) || 0),
+            distinctUntilChanged(),
+            switchMap(s => s > 0 ? interval(Math.max(s, MIN_POLL_SECONDS) * 1000) : EMPTY),
+        )
+        this.sub.add(poll$.subscribe(() => {
+            if (document.hasFocus()) {
+                this.states.forEach(r => { r.stale = true })
+                void this.refresh()
+            }
+        }))
         // The highlight follows the file shown in front right away, without waiting for git
         this.sub.add(merge(selection$, app.activeTabChange$).subscribe(() => this.cdr.detectChanges()))
     }
 
     ngOnDestroy (): void {
         this.sub.unsubscribe()
+        this.states.forEach(r => r.unwatch?.())
     }
 
     key (r: RepoState): string {
@@ -197,8 +218,10 @@ export class AgentsScmComponent implements OnDestroy {
             await action()
         } catch (e: any) {
             r.error = e.message
+            this.log.warn(`${r.repo.root}:`, e)
         }
         r.busy = false
+        r.stale = true
         await this.refresh()
     }
 
@@ -224,6 +247,20 @@ export class AgentsScmComponent implements OnDestroy {
         return repos.filter((r, i) => repos.findIndex(o => o.root === r.root) === i)
     }
 
+    private async readStatus (state: RepoState): Promise<void> {
+        const before = JSON.stringify([state.staged, state.changes])
+        try {
+            const { branch, staged, changes } = await workingChanges(state.repo)
+            Object.assign(state, { staged, changes, repo: { ...state.repo, branch } })
+        } catch (e: any) {
+            state.error = e.message
+            this.log.warn(`git status failed in ${state.repo.root}:`, e)
+        }
+        if (JSON.stringify([state.staged, state.changes]) !== before) {
+            this.ui.refreshView(this.view(state))
+        }
+    }
+
     private repoOf (cwd: string): Promise<Repo|null> {
         const cached = this.repoByCwd.get(cwd) ?? findRepo(cwd)
         this.repoByCwd.set(cwd, cached)
@@ -240,18 +277,26 @@ export class AgentsScmComponent implements OnDestroy {
         try {
             const repos = await this.currentRepos()
             this.repos = await Promise.all(repos.map(async repo => {
-                const state = this.states.get(repo.root) ?? { repo, staged: [], changes: [], message: '', busy: false }
+                const state = this.states.get(repo.root) ?? { repo, staged: [], changes: [], message: '', busy: false, stale: true }
                 this.states.set(repo.root, state)
-                if (!state.busy) {
-                    const before = JSON.stringify([state.staged, state.changes])
-                    const { branch, staged, changes } = await workingChanges(repo).catch(() => ({ branch: repo.branch, staged: [], changes: [] }))
-                    Object.assign(state, { staged, changes, repo: { ...state.repo, branch } })
-                    if (JSON.stringify([staged, changes]) !== before) {
-                        this.ui.refreshView(this.view(state))
-                    }
+                state.unwatch ??= watchRepo(repo.root, repo.gitDir, () => {
+                    state.stale = true
+                    void this.refresh()
+                }, e => this.log.warn(`Not watching ${repo.root}, falling back to a slow poll:`, e))
+                if (state.stale && !state.busy) {
+                    state.stale = false
+                    await this.readStatus(state)
                 }
                 return state
             }))
+            // Repositories no longer listed stop being watched (their message is kept)
+            this.states.forEach(r => {
+                if (!this.repos.includes(r)) {
+                    r.unwatch?.()
+                    r.unwatch = undefined
+                    r.stale = true
+                }
+            })
             this.cdr.detectChanges()
         } finally {
             this.refreshing = false

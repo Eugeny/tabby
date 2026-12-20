@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { after, before, describe, it } from 'node:test'
+import { Repo, commit, discard, fileChanges, findRepo, snapshot, stage, unstage, workingChanges } from '../src/git.ts'
+import { watchRepo } from '../src/watch.ts'
+
+let dir = ''
+let repo: Repo
+const write = (file: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
+    fs.writeFileSync(path.join(dir, file), text)
+}
+const run = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' })
+
+before(async () => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tabby-agents-test-')))
+    run('init', '-q', '-b', 'main')
+    run('config', 'user.name', 'test')
+    run('config', 'user.email', 'test@example.invalid')
+    run('config', 'core.autocrlf', 'false')
+    write('app.ts', 'one\ntwo\n')
+    write('old.txt', 'old\n')
+    write('.gitignore', '*.log\n')
+    run('add', '-A')
+    run('commit', '-q', '-m', 'init')
+    repo = (await findRepo(dir))!
+})
+
+after(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+describe('git integration', () => {
+    it('finds the repository and its branch', () => {
+        assert.equal(repo.branch, 'main')
+        assert.equal(repo.name, path.basename(dir))
+    })
+
+    it('measures one turn without touching the real index', async () => {
+        write('app.ts', 'one\nTWO\n')
+        run('add', 'app.ts')
+        const indexBefore = fs.readFileSync(path.join(repo.gitDir, 'index'))
+        const from = await snapshot(repo)
+        write('app.ts', 'one\nTWO\nthree\n')
+        write('naïve.ts', 'x\ny\n')
+        write('debug.log', 'ignored\n')
+        fs.rmSync(path.join(dir, 'old.txt'))
+        const to = await snapshot(repo)
+        assert.deepEqual(fs.readFileSync(path.join(repo.gitDir, 'index')), indexBefore)
+        const files = await fileChanges(repo, from, to)
+        assert.deepEqual(files.map(f => [f.status, f.path, f.added, f.removed]).sort(), [
+            ['A', 'naïve.ts', 2, 0], ['D', 'old.txt', 0, 1], ['M', 'app.ts', 1, 0],
+        ])
+    })
+
+    it('lists, stages, unstages, discards and commits', async () => {
+        let status = await workingChanges(repo)
+        assert.deepEqual(status.staged.map(f => f.path), ['app.ts'])
+        assert.deepEqual(status.changes.map(f => [f.status, f.path, !!f.untracked]).sort(), [
+            ['A', 'naïve.ts', true], ['D', 'old.txt', false], ['M', 'app.ts', false],
+        ])
+
+        await unstage(repo, ['app.ts'])
+        assert.equal((await workingChanges(repo)).staged.length, 0)
+
+        status = await workingChanges(repo)
+        await discard(repo, status.changes.filter(f => f.path !== 'app.ts'))
+        assert.ok(fs.existsSync(path.join(dir, 'old.txt')))
+        assert.ok(!fs.existsSync(path.join(dir, 'naïve.ts')))
+
+        await stage(repo, ['app.ts'])
+        const id = await commit(repo, 'Update app', false)
+        assert.match(id, /^[0-9a-f]{4,}$/)
+        assert.equal(run('log', '-1', '--format=%s').trim(), 'Update app')
+
+        write('more.ts', 'z\n')
+        await commit(repo, 'Everything', true)
+        status = await workingChanges(repo)
+        assert.equal(status.staged.length + status.changes.length, 0)
+    })
+
+    it('reports file changes through the watcher, debounced', async () => {
+        let calls = 0
+        let failed: Error|null = null
+        const stop = watchRepo(dir, repo.gitDir, () => calls++, e => { failed = e }, 100)
+        try {
+            await new Promise(r => setTimeout(r, 200))
+            write('w1.ts', '1')
+            write('w2.ts', '2')
+            await new Promise(r => setTimeout(r, 600))
+            assert.equal(failed, null)
+            assert.equal(calls, 1)
+        } finally {
+            stop()
+        }
+    })
+})

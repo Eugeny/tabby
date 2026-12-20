@@ -6,7 +6,7 @@ import { AppService } from 'tabby-core'
 import { AgentPane, AgentTracker } from './tracker'
 import { FileChange } from './git'
 import { AgentsUI, LABELS, PANEL_WIDTH } from './ui'
-import { FILE_STYLES, letter, selection$ } from './changes'
+import { FILE_STYLES, letter, selection$ } from './files'
 
 const MAX_FILES = 8
 

@@ -29,6 +29,8 @@ class AgentsConfigProvider extends ConfigProvider {
             trackChanges: true,
             cleanTitles: true,
             reviewCommand: '',
+            /** Source control safety check in seconds (the file watcher does the real work); 0 turns it off */
+            scmPollSeconds: 30,
             tabIconsEnabled: false,
             panelOpen: false,
             enabled: Object.fromEntries(MANIFESTS.map(m => [m.id, true])),

@@ -7,6 +7,7 @@ const path = require('path')
 
 const SOCK = process.env.TABBY_AGENT_SOCK
 const SELF = process.env.TABBY_AGENT_PANE
+const TOKEN = process.env.TABBY_AGENT_TOKEN
 const USAGE = `usage:
   tabby-agent list                                  agents in this Tabby window
   tabby-agent get <pane|self>
@@ -33,7 +34,7 @@ function call (req, timeout = 3000) {
             return reject(new Error('not inside a Tabby pane (TABBY_AGENT_SOCK is not set)'))
         }
         let buf = ''
-        const conn = net.connect(SOCK, () => conn.write(JSON.stringify(req) + '\n'))
+        const conn = net.connect(SOCK, () => conn.write(JSON.stringify({ ...req, token: TOKEN }) + '\n'))
         const timer = timeout && setTimeout(() => { conn.destroy(); reject(new Error('timeout')) }, timeout)
         conn.on('data', d => { buf += d })
         conn.on('error', e => { clearTimeout(timer); reject(e) })

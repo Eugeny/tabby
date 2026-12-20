@@ -8,7 +8,8 @@ import { SettingsTabComponent } from 'tabby-settings'
 import { AgentPane, AgentState, AgentTracker } from './tracker'
 import { FileChange, filePatch, formatStat } from './git'
 import { agentIcon } from './manifests'
-import { ChangeView, ChangesTabComponent, sameFile } from './changes'
+import { ChangesTabComponent } from './changes'
+import { ChangeView, sameFile } from './files'
 
 export const LABELS: Record<AgentState, string> = { blocked: 'Needs input', done: 'Done', working: 'Working', idle: 'Idle' }
 export const ORDER: AgentState[] = ['blocked', 'done', 'working', 'idle']
