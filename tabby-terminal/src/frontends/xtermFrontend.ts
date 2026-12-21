@@ -19,6 +19,7 @@ import { BaseTerminalProfile } from '../api/interfaces'
 import { getXtermBackgroundColor } from '../helpers'
 import { generatePalette } from '../generatePalette'
 import { disposeWebglAddon } from './webglAddon'
+import { followOutputAfterScrollbackClear } from './scrollbackClear'
 import './xterm.css'
 
 const COLOR_NAMES = [
@@ -302,6 +303,12 @@ export class XTermFrontend extends Frontend {
         // use onScroll for pin state. Re-pinning happens only via:
         //   - wheel/keyboard event listeners (below)
         //   - explicit scrollToBottom() calls
+        //   - the program clearing the scrollback (below)
+
+        // With the scrollback cleared there is nothing left to stay scrolled up in
+        followOutputAfterScrollbackClear(this.xterm, () => {
+            this.pinnedToBottom = true
+        })
 
         const doResize = () => {
             try {
