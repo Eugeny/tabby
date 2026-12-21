@@ -102,6 +102,9 @@ export class TelnetProfilesService extends QuickConnectProfileProvider<TelnetPro
     }
 
     intoQuickConnectString (profile: TelnetProfile): string | null {
+        if (profile.options.path) {
+            return null
+        }
         let s = profile.options.host
         if (profile.options.port !== 23) {
             s = `${s}:${profile.options.port}`
