@@ -60,6 +60,11 @@ class UnescapeFFMiddleware extends SessionMiddleware {
 }
 
 export class TelnetSession extends BaseSession {
+    /** Unix socket / named pipe path if set, otherwise the host name */
+    get target (): string {
+        return this.profile.options.path ? this.profile.options.path : this.profile.options.host
+    }
+
     get serviceMessage$ (): Observable<string> { return this.serviceMessage }
 
     private serviceMessage = new Subject<string>()
@@ -85,7 +90,7 @@ export class TelnetSession extends BaseSession {
     async start (): Promise<void> {
         this.socket = new Socket()
         const path = this.profile.options.path
-        this.emitServiceMessage(`Connecting to ${path ? path : this.profile.options.host}`)
+        this.emitServiceMessage(`Connecting to ${this.target}`)
 
         return new Promise((resolve, reject) => {
             this.socket.on('error', err => {

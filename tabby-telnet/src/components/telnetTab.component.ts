@@ -32,7 +32,7 @@ export class TelnetTabComponent extends ConnectableTerminalTabComponent<TelnetPr
     protected onSessionDestroyed (): void {
         if (this.frontend) {
             // Session was closed abruptly
-            this.write('\r\n' + colors.black.bgWhite(' TELNET ') + ` ${this.session?.profile.options.path ? this.session.profile.options.path : this.session?.profile.options.host}: session closed\r\n`)
+            this.write('\r\n' + colors.black.bgWhite(' TELNET ') + ` ${this.session?.target}: session closed\r\n`)
 
             super.onSessionDestroyed()
         }
@@ -72,7 +72,7 @@ export class TelnetTabComponent extends ConnectableTerminalTabComponent<TelnetPr
         return (await this.platform.showMessageBox(
             {
                 type: 'warning',
-                message: this.translate.instant(_('Disconnect from {host}?'), { host: this.profile.options.path ? this.profile.options.path : this.profile.options.host }),
+                message: this.translate.instant(_('Disconnect from {host}?'), { host: this.session.target }),
                 buttons: [
                     this.translate.instant(_('Disconnect')),
                     this.translate.instant(_('Do not close')),

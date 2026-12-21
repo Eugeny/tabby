@@ -7,6 +7,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 input.form-control(
                     type='text',
                     [(ngModel)]='profile.options.host',
+                    [disabled]='!!profile.options.path',
                 )
 
             .mb-3
@@ -15,9 +16,10 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     type='number',
                     placeholder='22',
                     [(ngModel)]='profile.options.port',
+                    [disabled]='!!profile.options.path',
                 )
 
-            .mb-3
+            .mb-3(*ngIf='hostApp.platform !== Platform.Web')
                 label(translate) Socket path / named pipe
                 input.form-control(
                     type='text',
