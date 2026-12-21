@@ -49,7 +49,7 @@ static std::wstring ToUtf16(const char* data, int length)
 }
 
 
-HRESULT CreatePseudoConsoleAndPipes(HPCON* phPC, HANDLE* phPipeIn, HANDLE* phPipeOut)
+HRESULT CreatePseudoConsoleAndPipes(COORD consoleSize, HPCON* phPC, HANDLE* phPipeIn, HANDLE* phPipeOut)
 {
 	HRESULT hr = E_UNEXPECTED;
 	HANDLE hPipePTYIn = INVALID_HANDLE_VALUE;
@@ -59,11 +59,10 @@ HRESULT CreatePseudoConsoleAndPipes(HPCON* phPC, HANDLE* phPipeIn, HANDLE* phPip
 	if (CreatePipe(&hPipePTYIn, phPipeOut, NULL, 0) &&
 		CreatePipe(phPipeIn, &hPipePTYOut, NULL, 0))
 	{
-		// Determine required size of Pseudo Console
-		COORD consoleSize = { 0 };
+		// Without the terminal's size, fall back to the size of this process's own console
 		CONSOLE_SCREEN_BUFFER_INFO csbi;
 		HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
-		if (GetConsoleScreenBufferInfo(hConsole, &csbi))
+		if ((consoleSize.X <= 0 || consoleSize.Y <= 0) && GetConsoleScreenBufferInfo(hConsole, &csbi))
 		{
 			consoleSize.X = csbi.srWindow.Right - csbi.srWindow.Left + 1;
 			consoleSize.Y = csbi.srWindow.Bottom - csbi.srWindow.Top + 1;
@@ -258,22 +257,34 @@ int wmain(int argc, wchar_t* argv[])
 		HANDLE pipeOut = CreateNamedPipe((std::wstring(pipeName) + L"-out").c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, 256, 256, 0, NULL);
 		pipeControl = CreateNamedPipe((std::wstring(pipeName) + L"-control").c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, 256, 256, 0, NULL);
 
-		std::wstring cmd = L"--pipe " + std::wstring(pipeName) + L" ";
+		HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
+		DWORD consoleMode;
+		GetConsoleMode(hConsole, &consoleMode);
+		// Keep wrapping on: the pseudoconsole on the elevated side leaves it to the terminal to wrap long lines
+		SetConsoleMode(hConsole, ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+
+		hConsole = GetStdHandle(STD_INPUT_HANDLE);
+		GetConsoleMode(hConsole, &consoleMode);
+		SetConsoleMode(hConsole, ENABLE_WINDOW_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT);
+
+		// The elevated side runs in a hidden console of its own, so pass on the terminal's size for
+		// its pseudoconsole. Read it only now: from here on a resize queues a WINDOW_BUFFER_SIZE_EVENT,
+		// which InputListener forwards.
+		COORD consoleSize = { 0 };
+		CONSOLE_SCREEN_BUFFER_INFO csbi;
+		if (GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &csbi))
+		{
+			consoleSize.X = csbi.srWindow.Right - csbi.srWindow.Left + 1;
+			consoleSize.Y = csbi.srWindow.Bottom - csbi.srWindow.Top + 1;
+		}
+
+		std::wstring cmd = L"--pipe " + std::wstring(pipeName) + L" " + std::to_wstring(consoleSize.X) + L" " + std::to_wstring(consoleSize.Y) + L" ";
 		for (int i = 1; i < argc; i++) {
 			if (i > 1) { cmd += L' '; }
 			cmd += L"\"";
 			cmd += argv[i];
 			cmd += L"\"";
 		}
-
-		HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
-		DWORD consoleMode;
-		GetConsoleMode(hConsole, &consoleMode);
-		SetConsoleMode(hConsole, ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
-
-		hConsole = GetStdHandle(STD_INPUT_HANDLE);
-		GetConsoleMode(hConsole, &consoleMode);
-		SetConsoleMode(hConsole, ENABLE_WINDOW_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT);
 
 		SHELLEXECUTEINFO ShExecInfo = { 0 };
 		ShExecInfo.cbSize = sizeof(SHELLEXECUTEINFO);
@@ -301,12 +312,14 @@ int wmain(int argc, wchar_t* argv[])
 		return 0;
 	}
 
+	// UAC.exe --pipe <name> <columns> <rows> <command>..., as started above
 	HANDLE pipeIn = CreateFile((std::wstring(argv[2]) + L"-in").c_str(), GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
 	HANDLE pipeOut = CreateFile((std::wstring(argv[2]) + L"-out").c_str(), GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
 	pipeControl = CreateFile((std::wstring(argv[2]) + L"-control").c_str(), GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+	COORD consoleSize = { (SHORT)_wtoi(argv[3]), (SHORT)_wtoi(argv[4]) };
 	std::wstring cmd = L"";
-	for (int i = 3; i < argc; i++) {
-		if (i > 3) { cmd += L' '; }
+	for (int i = 5; i < argc; i++) {
+		if (i > 5) { cmd += L' '; }
 		cmd += L"\"";
 		cmd += argv[i];
 		cmd += L"\"";
@@ -315,7 +328,7 @@ int wmain(int argc, wchar_t* argv[])
 	//  Create the Pseudo Console and pipes to it
 	HANDLE hPipeIn{ INVALID_HANDLE_VALUE };
 	HANDLE hPipeOut{ INVALID_HANDLE_VALUE };
-	auto hr = CreatePseudoConsoleAndPipes(&hPC, &hPipeIn, &hPipeOut);
+	auto hr = CreatePseudoConsoleAndPipes(consoleSize, &hPC, &hPipeIn, &hPipeOut);
 	if (S_OK == hr)
 	{
 		// Create & start thread to listen to the incoming pipe

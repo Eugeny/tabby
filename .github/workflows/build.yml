@@ -442,6 +442,12 @@ jobs:
       env:
         ARCH: ${{matrix.arch}}
 
+    - name: Test UAC helper
+      # both jobs build the same x64 UAC.exe, and this one's native modules match the runner
+      if: matrix.arch == 'x64'
+      timeout-minutes: 5
+      run: yarn run test:uac
+
     - name: Build packages without signing
       run: node scripts/build-windows.mjs
       if: "! (github.event_name == 'push' && (startsWith(github.ref, 'refs/tags')))"
