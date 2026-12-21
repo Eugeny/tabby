@@ -14,6 +14,7 @@ export class TelnetProfilesService extends QuickConnectProfileProvider<TelnetPro
         options: {
             host: null,
             port: 23,
+            path: null,
             inputMode: 'local-echo',
             outputMode: null,
             inputNewlines: null,
@@ -71,6 +72,9 @@ export class TelnetProfilesService extends QuickConnectProfileProvider<TelnetPro
     }
 
     getDescription (profile: TelnetProfile): string {
+        if (profile.options.path) {
+            return profile.options.path
+        }
         return profile.options.host ? `${profile.options.host}:${profile.options.port}` : ''
     }
 

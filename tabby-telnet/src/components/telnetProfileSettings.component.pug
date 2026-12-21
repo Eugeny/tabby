@@ -17,6 +17,15 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     [(ngModel)]='profile.options.port',
                 )
 
+            .mb-3
+                label(translate) Socket path / named pipe
+                input.form-control(
+                    type='text',
+                    placeholder='/tmp/serial.sock or \\\\.\\pipe\\name',
+                    [(ngModel)]='profile.options.path',
+                )
+                small.form-text.text-muted(translate) When set, Host and Port are ignored and Tabby connects to this Unix socket or Windows named pipe instead
+
             stream-processing-settings([options]='profile.options')
 
     li(ngbNavItem)
