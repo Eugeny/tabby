@@ -15,6 +15,7 @@ export interface TelnetProfile extends ConnectableTerminalProfile {
 export interface TelnetProfileOptions extends StreamProcessingOptions, LoginScriptsOptions {
     host: string
     port: number | null
+    path?: string | null
     input: InputProcessingOptions,
 }
 
@@ -59,6 +60,11 @@ class UnescapeFFMiddleware extends SessionMiddleware {
 }
 
 export class TelnetSession extends BaseSession {
+    /** Unix socket / named pipe path if set, otherwise the host name */
+    get target (): string {
+        return this.profile.options.path ? this.profile.options.path : this.profile.options.host
+    }
+
     get serviceMessage$ (): Observable<string> { return this.serviceMessage }
 
     private serviceMessage = new Subject<string>()
@@ -74,7 +80,7 @@ export class TelnetSession extends BaseSession {
         injector: Injector,
         public profile: TelnetProfile,
     ) {
-        super(injector.get(LogService).create(`telnet-${profile.options.host}-${profile.options.port}`))
+        super(injector.get(LogService).create(profile.options.path ? `telnet-${profile.options.path}` : `telnet-${profile.options.host}-${profile.options.port}`))
         this.streamProcessor = new TerminalStreamProcessor(profile.options)
         this.middleware.push(this.streamProcessor)
         this.middleware.push(new InputProcessor(profile.options.input))
@@ -83,7 +89,8 @@ export class TelnetSession extends BaseSession {
 
     async start (): Promise<void> {
         this.socket = new Socket()
-        this.emitServiceMessage(`Connecting to ${this.profile.options.host}`)
+        const path = this.profile.options.path
+        this.emitServiceMessage(`Connecting to ${this.target}`)
 
         return new Promise((resolve, reject) => {
             this.socket.on('error', err => {
@@ -96,13 +103,19 @@ export class TelnetSession extends BaseSession {
                 this.destroy()
             })
             this.socket.on('data', data => this.onData(data))
-            this.socket.connect(this.profile.options.port ?? 23, this.profile.options.host, () => {
+            const onConnect = () => {
                 this.emitServiceMessage('Connected')
                 this.open = true
                 setTimeout(() => this.streamProcessor.start())
                 this.loginScriptProcessor?.executeUnconditionalScripts()
                 resolve()
-            })
+            }
+            if (path) {
+                // Unix domain socket or Windows named pipe
+                this.socket.connect({ path }, onConnect)
+            } else {
+                this.socket.connect(this.profile.options.port ?? 23, this.profile.options.host, onConnect)
+            }
         })
     }
 

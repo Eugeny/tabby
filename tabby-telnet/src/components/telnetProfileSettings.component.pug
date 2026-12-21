@@ -7,6 +7,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 input.form-control(
                     type='text',
                     [(ngModel)]='profile.options.host',
+                    [disabled]='hostApp.platform !== Platform.Web && !!profile.options.path',
                 )
 
             .mb-3
@@ -15,7 +16,17 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                     type='number',
                     placeholder='22',
                     [(ngModel)]='profile.options.port',
+                    [disabled]='hostApp.platform !== Platform.Web && !!profile.options.path',
                 )
+
+            .mb-3(*ngIf='hostApp.platform !== Platform.Web')
+                label(translate) Socket path / named pipe
+                input.form-control(
+                    type='text',
+                    placeholder='/tmp/serial.sock or \\\\.\\pipe\\name',
+                    [(ngModel)]='profile.options.path',
+                )
+                .text-muted(translate) When set, Host and Port are ignored and Tabby connects to this Unix socket or Windows named pipe instead
 
             stream-processing-settings([options]='profile.options')
 
