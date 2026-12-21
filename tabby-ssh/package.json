@@ -20,7 +20,7 @@
   "devDependencies": {
     "@types/node": "22",
     "ansi-colors": "^4",
-    "strip-ansi": "^7"
+    "strip-ansi": "^8"
   },
   "dependencies": {
     "@luminati-io/socksv5": "^0.0.7",
