@@ -21,6 +21,7 @@ import { requestShellPTY, SSHShellChannelOptions } from './shellChannel'
 import * as russh from 'russh'
 import { selectNextAuthMethod, updateAuthPlanAfterFailure } from './authMethodSelection'
 import { bridgeSocketToChannel } from './socketChannel'
+import { isPasswordPrompt } from './passwordPrompt'
 
 const WINDOWS_OPENSSH_AGENT_PIPE = '\\\\.\\pipe\\openssh-ssh-agent'
 
@@ -85,7 +86,7 @@ export class KeyboardInteractivePrompt {
     }
 
     isAPasswordPrompt (index: number): boolean {
-        return this.prompts[index].prompt.toLowerCase().includes('password') && !this.prompts[index].echo
+        return isPasswordPrompt(this.prompts[index])
     }
 
     respond (): void {
