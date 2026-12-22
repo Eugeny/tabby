@@ -1,5 +1,10 @@
 name: Package-Build
-on: [push, pull_request]
+on:
+  push:
+    # Dependabot branches are already built by their pull_request run
+    branches-ignore: ['dependabot/**']
+    tags: ['**']
+  pull_request:
 jobs:
   Lint:
     runs-on: ubuntu-24.04
