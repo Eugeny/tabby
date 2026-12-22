@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import * as path from 'node:path'
 import { describe, it } from 'node:test'
 import { findManifest } from '../src/manifests.ts'
-import { nextState, readScreen, screenActivity, shouldNotify, tabState, turnEnded, turnStarted } from '../src/state.ts'
+import { nextState, readScreen, screenActivity, tabState, turnEnded, turnStarted } from '../src/state.ts'
 import { shellEnv } from '../src/server.ts'
 
 describe('state transitions', () => {
@@ -27,13 +27,6 @@ describe('state transitions', () => {
         assert.ok(turnEnded('working', 'done'))
         assert.ok(turnEnded('blocked', 'idle'))
         assert.ok(!turnEnded('working', 'blocked'))
-    })
-
-    it('notifies only for input or finish out of view', () => {
-        assert.ok(shouldNotify('blocked', false))
-        assert.ok(shouldNotify('done', false))
-        assert.ok(!shouldNotify('blocked', true))
-        assert.ok(!shouldNotify('working', false))
     })
 
     it('colors a tab by its most urgent agent', () => {

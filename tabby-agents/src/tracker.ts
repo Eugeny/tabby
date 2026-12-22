@@ -5,9 +5,10 @@ import { AppService, BaseTabComponent, ConfigService, HostWindowService, LogServ
 import { BaseTerminalTabComponent } from 'tabby-terminal'
 import { PTYInterface } from 'tabby-local'
 import { AgentManifest, ICON_STYLE, MANIFESTS, TITLE_GLYPH, agentIcon, findManifest, isAgentIcon } from './manifests'
-import { DiffStat, FileChange, Repo, fileChanges, findRepo, formatStat, snapshot, totals } from './git'
+import { DiffStat, FileChange, Repo, fileChanges, findRepo, snapshot, totals } from './git'
 import { makeLauncherExecutable, newToken, serve, shellEnv, socketPath, tokenMatches } from './server'
-import { AgentState, nextState, readScreen, shouldNotify, tabState, turnEnded, turnStarted } from './state'
+import { AgentState, nextState, readScreen, tabState, titleState, turnEnded, turnStarted } from './state'
+import { TitleSignal, Turn, applyEvent, applyState, isOwner, newTurn, turnState } from './turn'
 
 export type { AgentState }
 
@@ -15,6 +16,8 @@ const SCAN_LINES = 15
 const PROBE_INTERVAL = 4000
 /** A screen-detected agent must look idle this long before it counts as finished (spinner gaps) */
 const IDLE_GRACE = 1500
+/** Hooks say working but the title went idle: wait for the screen to settle, then look for a question no hook reported */
+const TITLE_GRACE = 1000
 
 /** A terminal's folder. On Windows Tabby reports none while the shell is still where it started, so fall back to that */
 export async function terminalCwd (terminal: BaseTerminalTabComponent<any>): Promise<string|null> {
@@ -42,6 +45,12 @@ export interface AgentPane {
     summary?: string
     /** Hooks report every transition, so screen heuristics are skipped */
     hooked: boolean
+    /** The current turn as hooks reported it */
+    turn: Turn
+    /** State shown in the agent's title */
+    titleSignal?: TitleSignal
+    /** Title as the program set it, before we strip its glyph */
+    rawTitle?: string
     probedAt: number
     top: BaseTabComponent|null
     savedIcon?: string|null
@@ -71,6 +80,7 @@ export class AgentTracker {
     private panes = new Map<BaseTerminalTabComponent<any>, AgentPane>()
     /** Pane id and token given to each local shell, by PTY; a closed shell's token stops working with it */
     private envIds = new WeakMap<object, { id: string, token: string }>()
+    /** Original colors of the panes we colored: a split tab passes its color on to every pane in it */
     private savedColors = new Map<BaseTabComponent, string|null>()
     private nextId = 1
 
@@ -94,9 +104,18 @@ export class AgentTracker {
         config.changed$.subscribe(() => this.applySettings())
         // Tabby restores icons and only starts a tab's terminal once it is opened, so sweep restored tabs too
         // (split panes are restored after their tab, hence the delayed pass)
-        app.tabsChanged$.subscribe(() => this.clearStaleIcons())
+        app.tabsChanged$.subscribe(() => {
+            this.clearStaleIcons()
+            // A pane moved out of a colored split takes the color along
+            app.tabs.forEach(t => this.decorate(t))
+        })
         app.activeTabChange$.subscribe(() => this.clearStaleIcons())
-        app.ready$.subscribe(() => setTimeout(() => this.clearStaleIcons(), 3000))
+        app.ready$.subscribe(() => setTimeout(() => {
+            this.clearStaleIcons()
+            if (config.store.agents.decorateTabs) {
+                this.clearStaleColors()
+            }
+        }, 3000))
     }
 
     get agents (): AgentPane[] {
@@ -104,7 +123,7 @@ export class AgentTracker {
     }
 
     add (terminal: BaseTerminalTabComponent<any>): AgentPane {
-        const pane: AgentPane = { id: `t${this.nextId++}`, terminal, manifest: null, state: 'idle', since: Date.now(), hooked: false, probedAt: 0, top: null, titleMatch: false }
+        const pane: AgentPane = { id: `t${this.nextId++}`, terminal, manifest: null, state: 'idle', since: Date.now(), hooked: false, turn: newTurn(), probedAt: 0, top: null, titleMatch: false }
         this.panes.set(terminal, pane)
         // Tabby saves tab icons across restarts: a logo from the last session is not the tab's own icon.
         // Restored tabs get their icon after this point, so check again once they are set up
@@ -125,6 +144,7 @@ export class AgentTracker {
         if (p.top) {
             this.decorate(p.top)
         }
+        this.savedColors.delete(terminal)
         this.changed$.next(p)
     }
 
@@ -141,6 +161,57 @@ export class AgentTracker {
         }
     }
 
+    /** Reads the state from the title as the program set it, before renames and `onTitle` change it */
+    onRawTitle (p: AgentPane, title: string): void {
+        p.rawTitle = title
+        if (this.readTitle(p)) {
+            this.zone.run(() => p.hooked ? this.refresh(p) : this.scan(p))
+        }
+    }
+
+    /** Returns whether the title shows another state than before */
+    private readTitle (p: AgentPane, since = Date.now()): boolean {
+        const kind = p.manifest && p.rawTitle !== undefined ? titleState(p.manifest, p.rawTitle) : undefined
+        if (kind === p.titleSignal?.kind) {
+            return false
+        }
+        p.titleSignal = kind && { kind, since, spun: kind === 'working' || !!p.titleSignal?.spun }
+        return true
+    }
+
+    /** Shows the state of a hooked agent's turn */
+    private refresh (p: AgentPane): void {
+        const state = turnState(p.turn, p.titleSignal)
+        if (state === 'idle' && (p.turn.running || p.turn.background)) {
+            p.idleTimer ??= setTimeout(() => this.zone.run(() => {
+                p.idleTimer = undefined
+                this.settle(p)
+            }), TITLE_GRACE)
+            return
+        }
+        clearTimeout(p.idleTimer)
+        p.idleTimer = undefined
+        if (p.state === 'blocked' && state === 'working') {
+            p.activity = p.activity?.replace(/^Approve: /, '')
+        }
+        this.update(p, state)
+    }
+
+    /** Only the title says the agent stopped: it either asks something no hook reports, or ended its turn silently */
+    private settle (p: AgentPane): void {
+        if (!p.manifest || turnState(p.turn, p.titleSignal) !== 'idle') {
+            return
+        }
+        const screen = readScreen(p.manifest, this.screenText(p), p.state, p.activity, p.titleSignal)
+        if (screen.state === 'blocked') {
+            p.activity = screen.activity
+        } else {
+            p.turn.running = false
+            p.turn.background = 0
+        }
+        this.update(p, screen.state === 'blocked' ? 'blocked' : 'idle')
+    }
+
     /** Reads the bottom of the screen; called (throttled) on output and title changes */
     scan (p: AgentPane, confirmIdle = false): void {
         if (!p.manifest) {
@@ -155,11 +226,11 @@ export class AgentTracker {
         }
         void this.probe(p)
         const m = p.manifest
-        if (p.hooked || !m?.working && !m?.blocked) {
+        if (p.hooked || !m?.working && !m?.blocked && !m?.titleStates) {
             return
         }
         const text = this.screenText(p)
-        const { state: next, activity } = readScreen(m, text, p.state, p.activity)
+        const { state: next, activity } = readScreen(m, text, p.state, p.activity, p.titleSignal)
         p.activity = activity
         if (next === 'idle' && p.state === 'working' && !confirmIdle) {
             p.idleTimer ??= setTimeout(() => {
@@ -233,13 +304,17 @@ export class AgentTracker {
         const names = procs.map(x => path.basename(x.command ?? '').toLowerCase())
         const byProcess = this.manifests.find(x => names.some(n => x.process?.test(n)))
         const m = byProcess ?? (names.length && !p.manifest ? this.manifests.find(x => x.screen?.test(this.screenText(p))) : undefined)
+        const exited = !!p.agentPid && !procs.some(x => x.pid === p.agentPid)
         p.agentPid = byProcess ? procs[names.findIndex(n => byProcess.process!.test(n))].pid : p.agentPid
         this.zone.run(() => {
             if (m && m !== p.manifest && !p.hooked) {
                 this.attach(p, m)
                 this.scan(p)
-            } else if (!names.length && p.manifest && !p.titleMatch) {
+            } else if ((exited && !byProcess || !names.length) && p.manifest && !p.titleMatch) {
                 this.release(p)
+            } else if (exited) {
+                // Killed without a SessionEnd: let the next session take over the pane
+                p.turn.session = undefined
             }
         })
         // Quitting prints nothing afterwards, so keep checking while an agent is attached
@@ -251,24 +326,36 @@ export class AgentTracker {
 
     private attach (p: AgentPane, m: AgentManifest): void {
         p.manifest = m
-        if (p.savedIcon === undefined) {
-            p.savedIcon = isAgentIcon(p.terminal.icon) ? this.ownIcon(p.terminal) : p.terminal.icon
-        }
+        p.titleSignal = undefined
+        // When the title got here is unknown, so it is no news to the hooks
+        this.readTitle(p, 0)
         // Repository and worktree, for grouping in the panel
         void this.repoOf(p).then(() => this.changed$.next(p))
         this.redecorate(p)
         this.changed$.next(p)
     }
 
-    /** Removes logos saved from a previous session from tabs and split panes that have no agent now */
+    /** A tab's panes. Split tabs have no icon or color of their own: they show and set those of their panes */
+    private panesOf (top: BaseTabComponent): BaseTabComponent[] {
+        return top instanceof SplitTabComponent ? top.getAllTabs() : [top]
+    }
+
+    /** Removes logos saved from a previous session from panes that show no agent now */
     private clearStaleIcons (): void {
-        for (const top of this.app.tabs) {
-            const panes = top instanceof SplitTabComponent ? top.getAllTabs() : [top]
-            for (const tab of [top, ...panes]) {
-                const agent = tab instanceof BaseTerminalTabComponent ? this.panes.get(tab)?.manifest : panes.some(t => this.panes.get(t as any)?.manifest)
-                if (!agent && isAgentIcon(tab.icon)) {
-                    tab.icon = tab === top && top instanceof SplitTabComponent ? panes.map(t => this.ownIcon(t as any)).find(Boolean) ?? null : this.ownIcon(tab as any)
-                }
+        for (const tab of this.app.tabs.flatMap(t => this.panesOf(t))) {
+            const agent = this.config.store.agents.showLogos && this.panes.get(tab as any)?.manifest
+            if (!agent && isAgentIcon(tab.icon)) {
+                tab.icon = this.ownIcon(tab as any)
+            }
+        }
+    }
+
+    /** Same for state colors. Only once after startup: later, such a color is one the user picked */
+    private clearStaleColors (): void {
+        const colors = Object.values(this.config.store.agents.colors)
+        for (const tab of this.app.tabs.flatMap(t => this.panesOf(t))) {
+            if (tab.color && colors.includes(tab.color) && !this.savedColors.has(tab)) {
+                tab.color = (tab as any).profile?.color ?? null
             }
         }
     }
@@ -281,11 +368,7 @@ export class AgentTracker {
     private release (p: AgentPane): void {
         clearTimeout(p.idleTimer)
         clearTimeout(p.probeTimer)
-        if (p.savedIcon !== undefined) {
-            p.terminal.icon = p.savedIcon
-            p.savedIcon = undefined
-        }
-        Object.assign(p, { manifest: null, hooked: false, state: 'idle', task: undefined, activity: undefined, summary: undefined, idleTimer: undefined, baseline: undefined, changes: undefined })
+        Object.assign(p, { manifest: null, hooked: false, turn: newTurn(), titleSignal: undefined, agentPid: undefined, state: 'idle', task: undefined, activity: undefined, summary: undefined, idleTimer: undefined, baseline: undefined, changes: undefined })
         this.redecorate(p)
         this.changed$.next(p)
     }
@@ -304,11 +387,8 @@ export class AgentTracker {
         if (turnStarted(prev, state) && this.config.store.agents.trackChanges) {
             this.startTurn(p)
         }
-        const notify = shouldNotify(state, inView) ? () => this.notify(p) : () => null
         if (turnEnded(prev, state)) {
-            void this.endTurn(p).then(notify)
-        } else {
-            notify()
+            void this.endTurn(p)
         }
     }
 
@@ -351,9 +431,10 @@ export class AgentTracker {
         return repo
     }
 
-    /** The pane's tab is the active one and the window has focus */
+    /** The pane has focus: its tab is the active one, it is the focused pane of a split, and the window has focus */
     private inView (p: AgentPane): boolean {
-        return this.app.activeTab === (p.terminal.topmostParent ?? p.terminal) && document.hasFocus()
+        const top = p.terminal.topmostParent ?? p.terminal
+        return this.app.activeTab === top && document.hasFocus() && !(top instanceof SplitTabComponent && top.getFocusedTab() !== p.terminal)
     }
 
     private isLocal (p: AgentPane): boolean {
@@ -377,6 +458,7 @@ export class AgentTracker {
                 this.release(p)
             }
         }
+        this.clearStaleIcons()
     }
 
     /** Other agents working in the same repository */
@@ -385,7 +467,8 @@ export class AgentTracker {
         return root ? this.agents.filter(a => a !== p && a.repo?.repo?.root === root) : []
     }
 
-    private seen (p: AgentPane): void {
+    /** Looking at a finished agent acknowledges it */
+    seen (p: AgentPane): void {
         if (p.state === 'done' && this.inView(p)) {
             p.state = 'idle'
             p.since = Date.now()
@@ -394,23 +477,16 @@ export class AgentTracker {
         }
     }
 
-    private notify (p: AgentPane): void {
-        if (!this.config.store.agents.notifications) {
-            return
-        }
-        const body = (p.state === 'blocked' ? [p.activity] : [p.summary, p.changes && formatStat(p.changes)]).filter(Boolean).join(' · ') || p.terminal.title
-        const n = new Notification(`${p.manifest!.name} ${p.state === 'blocked' ? 'needs your input' : 'finished'}`, { body })
-        n.onclick = () => this.zone.run(() => {
-            this.hostWindow.bringToFront()
-            this.focus(p)
-        })
-    }
-
     private redecorate (p: AgentPane): void {
         if (p.manifest && this.config.store.agents.showLogos) {
+            if (p.savedIcon === undefined) {
+                p.savedIcon = isAgentIcon(p.terminal.icon) ? this.ownIcon(p.terminal) : p.terminal.icon
+            }
             p.terminal.icon = agentIcon(p.manifest, p.state === 'idle' ? undefined : this.config.store.agents.colors[p.state])
         } else if (p.savedIcon !== undefined) {
+            // Once: an icon the user picks from here on is theirs
             p.terminal.icon = p.savedIcon
+            p.savedIcon = undefined
         }
         const top = p.terminal.topmostParent ?? p.terminal
         if (p.top && p.top !== top) {
@@ -424,14 +500,16 @@ export class AgentTracker {
     private decorate (top: BaseTabComponent): void {
         const states = this.agents.filter(a => a.top === top).map(a => a.state)
         const state = this.config.store.agents.decorateTabs ? tabState(states) : undefined
-        if (state) {
-            if (!this.savedColors.has(top)) {
-                this.savedColors.set(top, top.color)
+        for (const pane of this.panesOf(top)) {
+            if (state) {
+                if (!this.savedColors.has(pane)) {
+                    this.savedColors.set(pane, pane.color)
+                }
+                pane.color = this.config.store.agents.colors[state]
+            } else if (this.savedColors.has(pane)) {
+                pane.color = this.savedColors.get(pane)!
+                this.savedColors.delete(pane)
             }
-            top.color = this.config.store.agents.colors[state]
-        } else if (this.savedColors.has(top)) {
-            top.color = this.savedColors.get(top)!
-            this.savedColors.delete(top)
         }
     }
 
@@ -490,7 +568,10 @@ export class AgentTracker {
             case 'get':
                 return this.describe(p)
             case 'report':
-                if (req.state === 'end') {
+                if (req.event && !isOwner(p.turn, req)) {
+                    return {}
+                }
+                if (req.event ? !applyEvent(p.turn, req) : req.state === 'end') {
                     this.release(p)
                 } else {
                     const m = findManifest(req.agent)
@@ -502,12 +583,21 @@ export class AgentTracker {
                     }
                     p.hooked ||= !!req.full
                     p.cwd = req.cwd ?? p.cwd
+                    // While a question waits, tools running next to it must not replace its text
+                    const busy = p.turn.waiting.size && req.event !== 'PermissionRequest'
                     for (const key of ['task', 'activity', 'summary'] as const) {
-                        if (typeof req[key] === 'string') {
+                        if (typeof req[key] === 'string' && !(busy && key === 'activity')) {
                             p[key] = req[key] || undefined
                         }
                     }
-                    this.update(p, req.state)
+                    if (!req.event && req.full) {
+                        applyState(p.turn, req.state, Date.now())
+                    }
+                    if (p.hooked) {
+                        this.refresh(p)
+                    } else {
+                        this.update(p, req.state)
+                    }
                     this.changed$.next(p)
                 }
                 return {}

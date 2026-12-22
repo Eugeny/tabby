@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict'
 // Talks to the tabby-agents plugin of the Tabby window this shell runs in.
+const crypto = require('crypto')
 const fs = require('fs')
 const net = require('net')
 const path = require('path')
@@ -17,16 +18,8 @@ const USAGE = `usage:
   tabby-agent report <state> [--agent name] [--activity text] [--task text]   idle|working|blocked|end
   tabby-agent hook <agent>                          agent hook entry point (reads JSON on stdin)`
 
-// Claude Code hook event -> state (null: ignore)
-const CLAUDE_STATES = {
-    SessionStart: 'idle',
-    UserPromptSubmit: 'working',
-    PreToolUse: 'working',
-    PostToolUse: 'working',
-    PermissionRequest: 'blocked',
-    Stop: 'idle',
-    SessionEnd: 'end',
-}
+/** Background work that Claude Code waits for; shells and monitors can run forever */
+const AWAITED_TASKS = ['subagent', 'workflow', 'MCP task']
 
 function call (req, timeout = 3000) {
     return new Promise((resolve, reject) => {
@@ -59,6 +52,8 @@ const clip = (s, n = 160) => s && String(s).replace(/\s+/g, ' ').trim().slice(0,
 /** One line saying what a tool call does, e.g. "$ npm test" or "Editing api.ts" */
 function describeTool (name, input = {}) {
     const file = input.file_path || input.notebook_path
+    if (name === 'AskUserQuestion') return input.questions?.[0]?.question || 'Question'
+    if (name === 'ExitPlanMode') return 'Plan ready for review'
     if (input.command) return `$ ${input.command}`
     if (file) return `${name === 'Read' ? 'Reading' : 'Editing'} ${path.basename(file)}`
     if (input.pattern) return `Searching ${input.pattern}`
@@ -85,6 +80,35 @@ function lastReply (file) {
     } catch { }
 }
 
+/** Matches a permission request with its tool call. Answers are added to a question's input, so those go by name */
+function toolKey (name, input) {
+    const asks = name === 'AskUserQuestion' || name === 'ExitPlanMode'
+    return asks ? name : crypto.createHash('sha1').update(name + JSON.stringify(input)).digest('hex')
+}
+
+/** What the plugin needs to know about a Claude Code hook event; it works out the state (see turn.ts) */
+function claudeReport (ev) {
+    const event = ev.hook_event_name
+    const req = {
+        event,
+        at: performance.timeOrigin,
+        session: ev.session_id,
+        agentId: ev.agent_id,
+        headless: (process.env.CLAUDE_CODE_ENTRYPOINT || '').startsWith('sdk'),
+        detail: ev.notification_type || ev.source || ev.reason,
+        background: (ev.background_tasks || []).filter(t => AWAITED_TASKS.includes(t.type) && t.status === 'running').length,
+    }
+    if (ev.tool_name) {
+        const asks = event === 'PermissionRequest' && !['AskUserQuestion', 'ExitPlanMode'].includes(ev.tool_name)
+        req.key = toolKey(ev.tool_name, ev.tool_input)
+        req.activity = clip((asks ? 'Approve: ' : '') + describeTool(ev.tool_name, ev.tool_input))
+    }
+    // A finished background task prompts the agent too, but that is not the user's task
+    if (event === 'UserPromptSubmit') Object.assign(req, { activity: '', summary: '' }, !/^\s*<task-notification>/.test(ev.prompt) && { task: clip(ev.prompt) })
+    if (event === 'Stop' || event === 'StopFailure') Object.assign(req, { activity: '', summary: clip(ev.last_assistant_message) || lastReply(ev.transcript_path) })
+    return req
+}
+
 async function hook (agent, payload) {
     if (!SOCK || !SELF) {
         return
@@ -94,20 +118,13 @@ async function hook (agent, payload) {
         for await (const chunk of process.stdin) payload += chunk
     }
     const ev = JSON.parse(payload || '{}')
-    const event = ev.hook_event_name
-    const req = { method: 'report', pane: SELF, agent, full: !!event, cwd: ev.cwd }
-    if (event === 'Notification') {
-        // PermissionRequest already said what needs approval; this one only confirms the state
-        req.state = { permission_prompt: 'blocked', idle_prompt: 'idle' }[ev.notification_type]
-    } else if (event) {
-        req.state = CLAUDE_STATES[event]
-        if (event === 'UserPromptSubmit') Object.assign(req, { task: clip(ev.prompt), activity: '', summary: '' })
-        if (ev.tool_name) req.activity = clip((event === 'PermissionRequest' ? 'Approve: ' : '') + describeTool(ev.tool_name, ev.tool_input))
-        if (event === 'Stop') Object.assign(req, { activity: '', summary: lastReply(ev.transcript_path) })
+    const req = { method: 'report', pane: SELF, agent, full: !!ev.hook_event_name, cwd: ev.cwd }
+    if (ev.hook_event_name) {
+        Object.assign(req, claudeReport(ev))
     } else if (ev.type === 'agent-turn-complete') { // Codex `notify`
         Object.assign(req, { state: 'idle', summary: clip(ev['last-assistant-message']), task: clip([].concat(ev['input-messages'] || []).pop()) })
     }
-    if (req.state) {
+    if (req.state || req.event) {
         await call(req, 1500)
     }
 }
@@ -154,7 +171,11 @@ async function main (args) {
     }
 }
 
-main(process.argv.slice(2)).catch(e => {
-    console.error(`tabby-agent: ${e.message}`)
-    process.exitCode = 1
-})
+if (require.main === module) {
+    main(process.argv.slice(2)).catch(e => {
+        console.error(`tabby-agent: ${e.message}`)
+        process.exitCode = 1
+    })
+}
+
+module.exports = { claudeReport }

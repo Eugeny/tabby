@@ -12,6 +12,14 @@ export interface AgentManifest {
     /** Screen heuristics, used only when the agent has no hook integration */
     working?: RegExp
     blocked?: RegExp
+    /** Must also be on screen for `blocked` to count, so that text merely quoting a question does not */
+    dialog?: RegExp
+    /** A screen that hides the agent's state: keep the last one */
+    paused?: RegExp
+    /** The line saying what the agent is doing, when it is not the `working` one */
+    activity?: RegExp
+    /** States shown in the title: more reliable than the screen, and present over SSH */
+    titleStates?: { working: RegExp, blocked?: RegExp, idle: RegExp }
 }
 
 const ROBOT = (color: string): string =>
@@ -51,7 +59,11 @@ export const MANIFESTS: AgentManifest[] = [
         title: /^[✳✻✽✶✢·◐◑◒◓⠁-⣿]\s|claude code/i,
         screen: /\? for shortcuts|Claude Code v\d/,
         working: /esc to interrupt/i,
-        blocked: /Do you want to (proceed|make this edit|create|allow)|Would you like to proceed|❯\s*1\.\s*Yes/i,
+        blocked: /Do you want to (proceed|make this edit|create|allow)|Would you like to proceed|enter to (select|confirm)\b/i,
+        dialog: /esc to cancel|❯\s*1\./i,
+        paused: /showing detailed transcript/i,
+        activity: /^\s*[*·✢✳✶✻✽]\s+\S.*…/m,
+        titleStates: { working: /^[◐◑◒◓⠁-⣿]\s/, idle: /^✳\s/ },
     },
     {
         id: 'codex',
@@ -62,6 +74,7 @@ export const MANIFESTS: AgentManifest[] = [
         screen: /OpenAI Codex|⏎ send/,
         working: /esc to interrupt/i,
         blocked: /Allow command\?|Would you like to (run|make|apply)|Approve\b.*\?/i,
+        titleStates: { working: /(^|\s)[⠁-⣿](\s|$)/, blocked: /Action Required/i, idle: /\S/ },
     },
     {
         id: 'gemini',

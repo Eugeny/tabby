@@ -1,4 +1,5 @@
 import { AgentManifest } from './manifests'
+import { TitleSignal } from './turn'
 
 export type AgentState = 'idle' | 'working' | 'blocked' | 'done'
 
@@ -27,11 +28,6 @@ export function turnEnded (prev: AgentState, next: AgentState): boolean {
     return busy(prev) && !busy(next)
 }
 
-/** Notify when the agent needs input or finished, unless the user is already looking at it */
-export function shouldNotify (next: AgentState, inView: boolean): boolean {
-    return (next === 'blocked' || next === 'done') && !inView
-}
-
 /** The most urgent state among a tab's agents, which colors the tab */
 export function tabState (states: AgentState[]): AgentState|undefined {
     return PRIORITY.find(s => states.includes(s))
@@ -49,13 +45,29 @@ export function screenActivity (text: string, pattern: RegExp, linesAbove: numbe
         .filter(Boolean).join(' · ').slice(0, 160) || undefined
 }
 
-/** State and activity read from the screen; a cleared question also clears its activity */
-export function readScreen (m: AgentManifest, text: string, prev: AgentState, prevActivity?: string): { state: AgentState, activity?: string } {
-    if (m.blocked?.test(text)) {
-        return { state: 'blocked', activity: screenActivity(text, m.blocked, 2) }
+/** The state a title shows, if the agent puts one there */
+export function titleState (m: AgentManifest, title: string): TitleSignal['kind']|undefined {
+    const states = m.titleStates
+    return states && (['blocked', 'working', 'idle'] as const).find(k => states[k]?.test(title))
+}
+
+/**
+ * State and activity read from the screen; a cleared question also clears its activity.
+ * The title, when it shows a state, outranks text that may be left over from earlier.
+ */
+export function readScreen (m: AgentManifest, text: string, prev: AgentState, prevActivity?: string, title?: TitleSignal): { state: AgentState, activity?: string } {
+    const working = () => ({ state: 'working' as const, activity: screenActivity(text, m.activity ?? m.working ?? /$^/, 0) ?? (prev === 'working' ? prevActivity : undefined) })
+    if (title?.kind === 'working') {
+        return working()
     }
-    if (m.working?.test(text)) {
-        return { state: 'working', activity: screenActivity(text, m.working, 0) }
+    if (m.paused?.test(text)) {
+        return { state: prev, activity: prevActivity }
+    }
+    if (title?.kind === 'blocked' || m.blocked?.test(text) && (m.dialog?.test(text) ?? true)) {
+        return { state: 'blocked', activity: m.blocked && screenActivity(text, m.blocked, 2) }
+    }
+    if (m.working?.test(text) && !(title?.kind === 'idle' && title.spun)) {
+        return working()
     }
     return { state: 'idle', activity: prev === 'blocked' ? undefined : prevActivity }
 }

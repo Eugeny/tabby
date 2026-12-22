@@ -4,11 +4,10 @@ Agent awareness for Tabby. Tracks Claude Code, Codex, Gemini CLI, OpenCode, Copi
 
 ## Features
 
-- **Tab logo and color**: the agent's logo (with a status dot) replaces the tab icon. The tab color shows the most urgent state among its panes: blocked (red), done (green) or working (amber). Your own icon and color come back when the agent exits.
-- **Notifications** when an agent needs input or finishes while you're looking elsewhere. Click one to jump to the pane.
+- **Tab logo and color** (both opt-in, Settings > Agents): the agent's logo with a status dot replaces the tab icon, and the tab color shows the most urgent state among its panes: blocked (red), done (green) or working (amber). Your own icons and colors come back when the agent exits or you turn the setting off. While they are off, the plugin never touches your tabs' icons or colors, nor Tabby's own tab icon setting.
 - **Side panel** (toolbar robot button or Ctrl-Alt-P), docked next to the terminals in every tab layout:
   - agents grouped by repository and worktree, with their state, current or last activity, and the files their last turn changed
-  - source control for the active terminal's repository and every agent's: staged and unstaged changes, stage/unstage, discard (asks first), commit (Ctrl+Enter; "Commit all" when nothing is staged), and a VS Code style sync button on each repository (pull, then push, with incoming ↓ and outgoing ↑ counts; Publish for a branch without an upstream). It asks to sync after each commit by default (Settings > Agents > Sync after commit) and fetches every 3 minutes so the counts stay current
+  - source control for the active terminal's repository and every agent's: staged and unstaged changes, stage/unstage, discard (asks first), commit (Ctrl+Enter; "Commit all" when nothing is staged), and a VS Code style sync button on each repository (pull, then push, with incoming ↓ and outgoing ↑ counts; Publish for a branch without an upstream). It can also sync after each commit (Settings > Agents > Sync after commit, off by default) and fetches every 3 minutes so the counts stay current
 - **Diff view**: click a file for its diff with old/new line numbers and colored added/removed lines.
 - **Per-turn changes**: each turn's changes are measured with a snapshot of the working tree on a temporary copy of the index. Your real index is never touched.
 - **Hotkeys**: Ctrl-Alt-A jumps to the next agent that needs you (blocked first, then oldest), Ctrl-Alt-L searches agents (and sends one prompt to all idle agents).
@@ -19,15 +18,31 @@ Agent awareness for Tabby. Tracks Claude Code, Codex, Gemini CLI, OpenCode, Copi
 
 | Source | How |
 |---|---|
-| Hooks (Claude Code), `notify` (Codex) | Every state change is reported over the window's socket; screen heuristics are skipped |
+| Hooks (Claude Code) | Prompts, tool calls, questions, interrupts, errors and background subagents are reported over the window's socket and tracked per turn |
+| Title | The spinner agents put in their title. With hooks it fills in what they don't report: no hook fires when you approve a tool, but the spinner resumes at once. Without hooks it decides between working and idle (works over SSH) |
+| `notify` (Codex) | Reports finished turns |
 | Process | Child processes of local shells, at most every 4s, while the pane prints output or an agent is attached |
-| Title / screen | Lines around the cursor matched against per-agent patterns (works over SSH), at most 2 scans/s |
+| Screen | Lines around the cursor matched against per-agent patterns (works over SSH), at most 2 scans/s |
 
-Claude Code is tested live. The other agents rely on process and screen patterns that still need testing against their current versions.
+A finished agent shows as done until you focus its pane; in a split, only the focused pane counts as seen.
+
+Claude Code is tested live, and its states against recorded sessions (`test/fixtures`). The other agents rely on process and screen patterns that still need testing against their current versions.
 
 ## Claude Code hooks
 
-Settings → Agents → Claude Code → **Install**. This adds hook entries to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`) and keeps a backup next to it. Restart running Claude Code sessions afterwards.
+Settings → Agents → Claude Code → **Install**. This adds hook entries to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`) and keeps a backup next to it. Restart running Claude Code sessions afterwards. When a new version of the plugin uses more events, or the plugin has moved, the page offers an **Update**. The hooks run `node`, which must be on `PATH`.
+
+Without hooks everything still works from the title and screen, but questions with an unusual layout can be missed.
+
+## Notifications
+
+The plugin sends none of its own: Tabby shows the notifications programs ask for (OSC 9, 777 and 99), and clicking one jumps to its pane. Claude Code doesn't recognise Tabby, so tell it which kind to send in `~/.claude/settings.json`:
+
+```json
+{ "preferredNotifChannel": "iterm2" }
+```
+
+Claude Code sends one about 6 seconds after it asks something and about 60 seconds after it finishes, unless you typed in between.
 
 ## Codex
 
@@ -79,7 +94,8 @@ Install by copying `package.json`, `dist` and `bin` to `%APPDATA%/tabby/plugins/
 
 | File | Role |
 |---|---|
-| `tracker.ts` | Detection, tab decoration, notifications, RPC handling |
+| `tracker.ts` | Detection, tab decoration, RPC handling |
+| `turn.ts` | A turn's state from hook events and the title (pure, unit tested) |
 | `state.ts` | State transitions and screen reading (pure, unit tested) |
 | `server.ts` | Authenticated socket server, shell environment |
 | `git.ts` | Git commands and output parsing |

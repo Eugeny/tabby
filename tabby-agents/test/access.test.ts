@@ -1,71 +1,10 @@
 import assert from 'node:assert/strict'
-import * as nodeModule from 'node:module'
 import net from 'node:net'
-import { after, before, beforeEach, describe, it } from 'node:test'
-import { Subject } from 'rxjs'
-
-// The real tracker, spawn patch and socket, with Tabby itself stubbed: its packages only load inside Electron
-const TABBY_STUBS: Record<string, string> = {
-    'tabby-core': 'export class SplitTabComponent {}',
-    'tabby-terminal': 'export class BaseTerminalTabComponent {}',
-}
-nodeModule.registerHooks({
-    resolve: (name, context, next) => name in TABBY_STUBS
-        ? { url: `data:text/javascript,${encodeURIComponent(TABBY_STUBS[name])}`, format: 'module', shortCircuit: true }
-        : next(name, context),
-})
+import { describe, it } from 'node:test'
+import { Pane, open, openLocal, tracker } from './harness.ts'
 
 const METHODS = ['get', 'report', 'prompt', 'focus', 'wait']
 const NEED_AGENT = METHODS.filter(m => m !== 'report')
-
-let server: net.Server
-let tracker: any
-let pty: any
-
-interface Pane { id: string, token: string, typed: string[], terminal: any }
-
-before(async () => {
-    const createServer = net.createServer
-    net.createServer = (...args: any[]) => server = (createServer as any)(...args)
-    nodeModule.syncBuiltinESMExports()
-    const element = { textContent: '' }
-    Object.assign(globalThis, {
-        window: globalThis,
-        __dirname: '/nonexistent/dist',
-        document: { head: { appendChild: () => null }, createElement: () => element, hasFocus: () => true },
-    })
-    const { AgentTracker } = await import('../src/tracker.ts')
-    pty = { spawn: async () => ({}) }
-    tracker = new AgentTracker(
-        { activeTabChange$: new Subject(), tabsChanged$: new Subject(), ready$: new Subject(), tabs: [], selectTab: () => null } as any,
-        { changed$: new Subject(), store: { agents: { enabled: {}, colors: {} } } } as any,
-        { run: (f: () => unknown) => f() } as any,
-        { windowFocused$: new Subject(), bringToFront: () => null } as any,
-        pty,
-        { create: () => ({ error: assert.fail, warn: () => null }) } as any,
-    )
-    if (!server.listening) {
-        await new Promise(resolve => server.once('listening', resolve))
-    }
-})
-
-after(() => server.close())
-
-beforeEach(() => [...tracker.panes.keys()].forEach(t => tracker.remove(t)))
-
-function open (session: any): { terminal: any, typed: string[] } {
-    const typed: string[] = []
-    const terminal = { session, title: 'shell', icon: null, color: null, sendInput: (s: string) => typed.push(s) }
-    tracker.add(terminal)
-    return { terminal, typed }
-}
-
-/** A local tab, with the credentials its shell finds in the environment */
-async function openLocal (): Promise<Pane> {
-    const options: any = { env: {} }
-    const proxy = await pty.spawn('sh', [], options)
-    return { ...open({ pty: proxy }), id: options.env.TABBY_AGENT_PANE, token: options.env.TABBY_AGENT_TOKEN }
-}
 
 async function openAgent (): Promise<Pane> {
     const p = await openLocal()

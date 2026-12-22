@@ -23,9 +23,8 @@ const COUNTER_CLASS = 'tabby-agents-counter'
 class AgentsConfigProvider extends ConfigProvider {
     defaults = {
         agents: {
-            notifications: true,
-            decorateTabs: true,
-            showLogos: true,
+            decorateTabs: false,
+            showLogos: false,
             trackChanges: true,
             cleanTitles: true,
             reviewCommand: '',
@@ -69,6 +68,10 @@ class AgentDecorator extends TerminalDecorator {
         this.subscribeUntilDetached(terminal, terminal.output$.pipe(auditTime(SCAN_THROTTLE)).subscribe(scan))
         this.subscribeUntilDetached(terminal, terminal.titleChange$.subscribe(title => this.tracker.onTitle(pane, title)))
         this.tracker.onTitle(pane, terminal.title)
+        this.subscribeUntilDetached(terminal, terminal.focused$.subscribe(() => this.tracker.seen(pane)))
+        if (terminal.frontend) {
+            this.subscribeUntilDetached(terminal, terminal.frontend.title$.subscribe(title => this.tracker.onRawTitle(pane, title)))
+        }
     }
 
     detach (terminal: BaseTerminalTabComponent<any>): void {

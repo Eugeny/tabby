@@ -4,26 +4,28 @@ import { ToastrService } from 'ngx-toastr'
 import { ConfigService } from 'tabby-core'
 import { SettingsTabProvider } from 'tabby-settings'
 import { MANIFESTS, agentIcon } from './manifests'
-import { claudeHooksInstalled, installClaudeHooks, removeClaudeHooks } from './hooks'
+import { claudeHooksState, installClaudeHooks, removeClaudeHooks } from './hooks'
 
 const OPTIONS = [
-    { key: 'showLogos', title: 'Agent logos on tabs', description: 'Replace the tab icon with the agent logo and a status dot: red needs input, green done, amber working' },
-    { key: 'decorateTabs', title: 'Color tabs by agent state', description: 'Tab color follows the most urgent agent in it' },
-    { key: 'notifications', title: 'Notifications', description: 'When an agent needs input or finishes while you are looking elsewhere' },
+    { key: 'showLogos', title: 'Agent logos on tabs', description: 'Off by default. Replaces the tab icon with the agent logo and a status dot (red needs input, green done, amber working) and turns on Tabby\'s tab icons. Turning it off brings your icons back' },
+    { key: 'decorateTabs', title: 'Color tabs by agent state', description: 'Off by default. The tab color follows the most urgent agent in it. Turning it off brings your colors back' },
     { key: 'trackChanges', title: 'Track code changes', description: 'Measure what each turn changed in its git repository (one snapshot per turn)' },
     { key: 'cleanTitles', title: 'Clean agent titles', description: 'Remove the symbol agents put in front of their title (the status dot replaces it)' },
 ]
 
-/**
- * Tabby hides tab icons unless "show profile icon" is on: turn it on for agent logos,
- * and back off with them if it was the plugin that turned it on
- */
+/** Tabby hides tab icons unless "show profile icon" is on: turn it on for agent logos. Never touches it while logos are off */
 export function syncTabIcons (config: ConfigService): void {
     const { agents, terminal } = config.store
     if (agents.showLogos && !terminal.showTabProfileIcon && !agents.tabIconsEnabled) {
         terminal.showTabProfileIcon = true
         agents.tabIconsEnabled = true
-    } else if (!agents.showLogos && agents.tabIconsEnabled) {
+    }
+}
+
+/** The user turned logos off: undo what `syncTabIcons` turned on for them */
+export function restoreTabIcons (config: ConfigService): void {
+    const { agents, terminal } = config.store
+    if (agents.tabIconsEnabled) {
         terminal.showTabProfileIcon = false
         agents.tabIconsEnabled = false
     }
@@ -53,13 +55,17 @@ export function syncTabIcons (config: ConfigService): void {
             <div class="header">
                 <div class="title">
                     Hooks
-                    <span class="badge ms-2" [class.bg-success]="hooksInstalled" [class.bg-secondary]="!hooksInstalled">{{ hooksInstalled ? 'Installed' : 'Not installed' }}</span>
+                    <span class="badge ms-2" [class.bg-success]="hooks === 'installed'" [class.bg-warning]="hooks === 'outdated'" [class.bg-secondary]="hooks === 'missing'">{{ HOOK_LABELS[hooks] }}</span>
                 </div>
                 <div class="description">Exact states and folders from Claude Code instead of reading the screen. Edits ~/.claude/settings.json and keeps a backup; restart running sessions afterwards.</div>
             </div>
-            <button class="btn hooks-button" [class.btn-primary]="!hooksInstalled" [class.btn-outline-danger]="hooksInstalled" (click)="toggleHooks()">
-                <i class="fas fa-fw" [class.fa-plug]="!hooksInstalled" [class.fa-trash-alt]="hooksInstalled"></i>
-                {{ hooksInstalled ? 'Remove' : 'Install' }}
+            <button *ngIf="hooks !== 'installed'" class="btn btn-primary hooks-button" (click)="setHooks(true)">
+                <i class="fas fa-fw fa-plug"></i>
+                {{ hooks === 'outdated' ? 'Update' : 'Install' }}
+            </button>
+            <button *ngIf="hooks !== 'missing'" class="btn btn-outline-danger hooks-button" (click)="setHooks(false)">
+                <i class="fas fa-fw fa-trash-alt"></i>
+                Remove
             </button>
         </div>
 
@@ -105,7 +111,8 @@ export function syncTabIcons (config: ConfigService): void {
 export class AgentsSettingsTabComponent {
     options = OPTIONS
     manifests: { id: string, name: string, icon: SafeHtml }[]
-    hooksInstalled = claudeHooksInstalled()
+    hooks = claudeHooksState()
+    HOOK_LABELS = { installed: 'Installed', outdated: 'Update available', missing: 'Not installed' }
 
     constructor (public config: ConfigService, private toastr: ToastrService, sanitizer: DomSanitizer) {
         this.manifests = MANIFESTS.map(m => ({ id: m.id, name: m.name, icon: sanitizer.bypassSecurityTrustHtml(agentIcon(m)) }))
@@ -113,20 +120,24 @@ export class AgentsSettingsTabComponent {
 
     changed (key: string): void {
         if (key === 'showLogos') {
-            syncTabIcons(this.config)
+            if (this.config.store.agents.showLogos) {
+                syncTabIcons(this.config)
+            } else {
+                restoreTabIcons(this.config)
+            }
         }
         this.config.save()
     }
 
-    toggleHooks (): void {
+    async setHooks (install: boolean): Promise<void> {
         try {
-            if (this.hooksInstalled) {
-                removeClaudeHooks()
+            if (install) {
+                await installClaudeHooks()
             } else {
-                installClaudeHooks()
+                removeClaudeHooks()
             }
-            this.hooksInstalled = claudeHooksInstalled()
-            this.toastr.success(this.hooksInstalled ? 'Hooks installed. Restart running Claude Code sessions.' : 'Hooks removed')
+            this.hooks = claudeHooksState()
+            this.toastr.success(install ? 'Hooks installed. Restart running Claude Code sessions.' : 'Hooks removed')
         } catch (e: any) {
             this.toastr.error(e.message, 'Could not update Claude Code settings')
         }
