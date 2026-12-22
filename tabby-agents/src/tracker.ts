@@ -6,10 +6,10 @@ import { BaseTerminalTabComponent } from 'tabby-terminal'
 import { PTYInterface } from 'tabby-local'
 import { AgentManifest, ICON_STYLE, MANIFESTS, TITLE_GLYPH, agentIcon, findManifest, isAgentIcon } from './manifests'
 import { DiffStat, FileChange, Repo, fileChanges, findRepo, formatStat, snapshot, totals } from './git'
-import { makeLauncherExecutable, newToken, serve, shellEnv, socketPath } from './server'
+import { makeLauncherExecutable, newToken, serve, shellEnv, socketPath, tokenMatches } from './server'
 import { AgentState, nextState, readScreen, shouldNotify, tabState, turnEnded, turnStarted } from './state'
 
-export { AgentState }
+export type { AgentState }
 
 const SCAN_LINES = 15
 const PROBE_INTERVAL = 4000
@@ -66,12 +66,11 @@ export interface AgentPane {
 export class AgentTracker {
     readonly changed$ = new Subject<AgentPane>()
     readonly socket = socketPath()
-    /** Shells get it in their environment; requests without it are refused */
-    private readonly token = newToken()
     private log: Logger
 
     private panes = new Map<BaseTerminalTabComponent<any>, AgentPane>()
-    private envIds = new WeakMap<object, string>()
+    /** Pane id and token given to each local shell, by PTY; a closed shell's token stops working with it */
+    private envIds = new WeakMap<object, { id: string, token: string }>()
     private savedColors = new Map<BaseTabComponent, string|null>()
     private nextId = 1
 
@@ -88,7 +87,7 @@ export class AgentTracker {
         document.head.appendChild(Object.assign(document.createElement('style'), { textContent: ICON_STYLE }))
         this.patchSpawn(pty)
         makeLauncherExecutable()
-        serve(this.socket, this.token, req => this.zone.run(() => this.handle(req)), e => this.log.error('socket:', e))
+        serve(this.socket, token => this.authenticate(token), (req, caller) => this.zone.run(() => this.handle(req, caller)), e => this.log.error('socket:', e))
             .catch(e => this.log.error('Could not start the agent socket; hooks and the CLI will not work:', e))
         hostWindow.windowFocused$.subscribe(() => this.panes.forEach(p => this.seen(p)))
         app.activeTabChange$.subscribe(() => this.panes.forEach(p => this.seen(p)))
@@ -200,7 +199,7 @@ export class AgentTracker {
     describe (p: AgentPane): any {
         const { changes } = p
         return {
-            pane: this.idOf(p), agent: p.manifest?.id ?? null, state: p.state, since: p.since, task: p.task, activity: p.activity, summary: p.summary, title: p.terminal.title, hooked: p.hooked,
+            pane: this.localId(p), agent: p.manifest?.id ?? null, state: p.state, since: p.since, task: p.task, activity: p.activity, summary: p.summary, title: p.terminal.title, hooked: p.hooked,
             repo: p.repo?.repo?.root ?? null, changes: changes && { files: changes.files, added: changes.added, removed: changes.removed },
         }
     }
@@ -436,36 +435,57 @@ export class AgentTracker {
         }
     }
 
-    /** Gives every local shell its pane id, the socket and the token, so hooks and the CLI can address it, and puts the CLI on PATH */
+    /** Gives every local shell its pane id, the socket and a token of its own, so hooks and the CLI can address it, and puts the CLI on PATH */
     private patchSpawn (pty: PTYInterface): void {
         const spawn = pty.spawn.bind(pty)
         pty.spawn = async (command: string, args: string[], options: any) => {
             const id = `p${process.pid}-${this.nextId++}`
-            options.env = shellEnv(options.env ?? {}, { TABBY_AGENT_PANE: id, TABBY_AGENT_SOCK: this.socket, TABBY_AGENT_TOKEN: this.token })
+            const token = newToken()
+            options.env = shellEnv(options.env ?? {}, { TABBY_AGENT_PANE: id, TABBY_AGENT_SOCK: this.socket, TABBY_AGENT_TOKEN: token })
             const proxy = await spawn(command, args, options)
-            this.envIds.set(proxy, id)
+            this.envIds.set(proxy, { id, token })
             return proxy
         }
     }
 
-    private idOf (p: AgentPane): string {
-        return this.envIds.get((p.terminal.session as any)?.pty) ?? p.id
+    private shellOf (p: AgentPane): { id: string, token: string }|undefined {
+        return this.envIds.get((p.terminal.session as any)?.pty)
     }
 
-    private find (id: string): AgentPane {
+    /** The id a local shell was given at spawn; remote (SSH, serial, telnet) panes have none, so the socket can't reach them */
+    private localId (p: AgentPane): string|undefined {
+        return this.shellOf(p)?.id
+    }
+
+    /** The open pane a token was issued to */
+    private authenticate (token: unknown): string|undefined {
         for (const p of this.panes.values()) {
-            if (this.idOf(p) === id) {
-                return p
+            const shell = this.shellOf(p)
+            if (shell && tokenMatches(shell.token, token)) {
+                return shell.id
+            }
+        }
+        return undefined
+    }
+
+    /** Finds the caller's own pane. Another pane's id gets the same error as an unknown one */
+    private find (id: unknown, needsAgent: boolean, caller: string): AgentPane {
+        if (typeof id === 'string' && id === caller) {
+            for (const p of this.panes.values()) {
+                if (this.localId(p) === id && (p.manifest ?? !needsAgent)) {
+                    return p
+                }
             }
         }
         throw new Error(`no such pane: ${id}`)
     }
 
-    private async handle (req: any): Promise<any> {
+    private async handle (req: any, caller: string): Promise<any> {
         if (req.method === 'list') {
-            return this.agents.map(p => this.describe(p))
+            return this.agents.filter(p => this.localId(p) === caller).map(p => this.describe(p))
         }
-        const p = this.find(req.pane)
+        // Reporting is how an agent attaches, so only that works on a pane without one
+        const p = this.find(req.pane, req.method !== 'report', caller)
         switch (req.method) {
             case 'get':
                 return this.describe(p)

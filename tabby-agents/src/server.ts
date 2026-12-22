@@ -9,11 +9,14 @@ export const MAX_REQUEST = 1 << 20
 /** Time a client gets to send its request; a `wait` may then take as long as it needs */
 const REQUEST_TIMEOUT = 10_000
 
-export type Handler = (req: Record<string, any>) => Promise<unknown>
+/** Returns the id of the pane a token was issued to, or undefined for an unknown token */
+export type Authenticator = (token: unknown) => string|undefined
+/** `caller` is the pane whose token the request carried */
+export type Handler = (req: Record<string, any>, caller: string) => Promise<unknown>
 
 /**
  * A per-window socket path. The random part keeps the name unguessable, so another process
- * cannot create it first and receive the requests (and the token) meant for this window.
+ * cannot create it first and receive the requests (and the tokens) meant for this window.
  */
 export function socketPath (): string {
     const name = `tabby-agents-${process.pid}-${crypto.randomBytes(8).toString('hex')}`
@@ -37,9 +40,9 @@ export function tokenMatches (expected: string, given: unknown): boolean {
 
 /**
  * Serves one newline-terminated JSON request per connection and answers with one JSON line.
- * Requests must carry the window's token: shells get it in their environment, other processes do not.
+ * Requests must carry a pane's token: each shell gets its own in its environment, other processes do not.
  */
-export function serve (socket: string, token: string, handle: Handler, onError: (e: Error) => void): Promise<net.Server> {
+export function serve (socket: string, authenticate: Authenticator, handle: Handler, onError: (e: Error) => void): Promise<net.Server> {
     const server = net.createServer(conn => {
         let buf = ''
         const reply = (res: unknown) => conn.end(JSON.stringify(res ?? {}) + '\n')
@@ -65,12 +68,13 @@ export function serve (socket: string, token: string, handle: Handler, onError: 
                 reply({ error: 'malformed request' })
                 return
             }
-            if (!isRequest(req) || !tokenMatches(token, req.token)) {
+            const caller = isRequest(req) ? authenticate(req.token) : undefined
+            if (!isRequest(req) || caller === undefined) {
                 reply({ error: 'unauthorized' })
                 return
             }
             delete req.token
-            handle(req)
+            handle(req, caller)
                 .catch(e => ({ error: e instanceof Error ? e.message : String(e) }))
                 .then(reply)
         })

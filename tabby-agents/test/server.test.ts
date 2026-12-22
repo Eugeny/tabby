@@ -11,6 +11,7 @@ const socket = socketPath()
 const token = newToken()
 let server: net.Server
 const seen: any[] = []
+const callers: string[] = []
 
 function send (raw: string): Promise<any> {
     return new Promise((resolve, reject) => {
@@ -23,8 +24,9 @@ function send (raw: string): Promise<any> {
 }
 
 before(async () => {
-    server = await serve(socket, token, async req => {
+    server = await serve(socket, given => tokenMatches(token, given) ? 'p1' : undefined, async (req, caller) => {
         seen.push(req)
+        callers.push(caller)
         return req.method === 'fail' ? Promise.reject(new Error('boom')) : [{ pane: 'p1', state: 'idle' }]
     }, () => null)
 })
@@ -35,6 +37,7 @@ describe('agent socket', () => {
     it('answers requests that carry the token, without passing the token on', async () => {
         assert.deepEqual(await send(JSON.stringify({ method: 'list', token }) + '\n'), [{ pane: 'p1', state: 'idle' }])
         assert.equal(seen.at(-1).token, undefined)
+        assert.equal(callers.at(-1), 'p1')
     })
 
     it('refuses missing or wrong tokens and malformed or huge requests', async () => {

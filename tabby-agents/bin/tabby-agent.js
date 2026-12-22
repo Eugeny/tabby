@@ -9,8 +9,8 @@ const SOCK = process.env.TABBY_AGENT_SOCK
 const SELF = process.env.TABBY_AGENT_PANE
 const TOKEN = process.env.TABBY_AGENT_TOKEN
 const USAGE = `usage:
-  tabby-agent list                                  agents in this Tabby window
-  tabby-agent get <pane|self>
+  tabby-agent list                                  the agent in this pane
+  tabby-agent get <pane|self>                       a pane can only address itself
   tabby-agent prompt <pane> <text...> [--wait]      type a prompt into an agent
   tabby-agent wait <pane> [--until s1,s2] [--timeout ms]
   tabby-agent focus <pane>

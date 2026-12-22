@@ -13,7 +13,7 @@ Agent awareness for Tabby. Tracks Claude Code, Codex, Gemini CLI, OpenCode, Copi
 - **Per-turn changes**: each turn's changes are measured with a snapshot of the working tree on a temporary copy of the index. Your real index is never touched.
 - **Hotkeys**: Ctrl-Alt-A jumps to the next agent that needs you (blocked first, then oldest), Ctrl-Alt-L searches agents (and sends one prompt to all idle agents).
 - **Settings → Agents**: display toggles, per-agent switches, Claude Code hook install/remove, custom review command.
-- **CLI**: `tabby-agent list | get | prompt [--wait] | wait | focus | report` from any Tabby pane.
+- **CLI**: `tabby-agent list | get | prompt [--wait] | wait | focus | report` from a local Tabby pane, for that pane's own agent.
 
 ## Detection
 
@@ -42,14 +42,18 @@ Tabby adds the CLI to the end of `PATH` in every local tab opened after the plug
 
 ```sh
 tabby-agent list
-tabby-agent prompt <pane> "run the tests" --wait
-tabby-agent wait <pane> --until idle --timeout 600000
+tabby-agent prompt self "run the tests" --wait
+tabby-agent wait self --until idle --timeout 600000
 ```
+
+A pane can only address itself: another pane's id answers `no such pane`.
 
 ## Security
 
 - Every Tabby window listens on its own socket: a named pipe on Windows, a Unix socket with owner-only permissions elsewhere. The name includes random characters, so another process can't create it first.
-- Every request must carry the window's random token. Tabby passes it only to its own shells (`TABBY_AGENT_TOKEN`), and the plugin compares it in constant time. Requests over 1 MB, or not sent within 10 s, are dropped.
+- Every local shell gets its own random token (`TABBY_AGENT_TOKEN`), compared in constant time. A token only works for the pane it was issued to, and only while that pane is open, so one pane can't list, read or type into another.
+- SSH, serial and telnet tabs have no token or pane id and can't be reached over the socket at all. Except for `report`, which is how an agent attaches, requests need a running agent in the pane.
+- Requests over 1 MB, or not sent within 10 s, are dropped.
 - Git runs without a shell and file paths are passed after `--`. Background reads use `--no-optional-locks`, so they never block your own git commands or an agent's.
 
 ## Performance
