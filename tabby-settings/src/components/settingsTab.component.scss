@@ -28,6 +28,16 @@
         align-items: center;
     }
 
+    a.description {
+        color: inherit;
+        opacity: 1;
+        cursor: pointer;
+
+        &:hover {
+            color: var(--theme-fg-less);
+        }
+    }
+
     > .content {
         display: flex;
         min-height: 0;
