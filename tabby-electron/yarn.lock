@@ -322,9 +322,9 @@ set-function-length@^1.2.2:
     has-property-descriptors "^1.0.2"
 
 ssh-config@^5:
-  version "5.3.0"
-  resolved "https://registry.yarnpkg.com/ssh-config/-/ssh-config-5.3.0.tgz#9945936329832f2aa551fe58e8d1e7bb401c51ff"
-  integrity sha512-JIsoWax2CAJraGLvhXa4e9zfh+/KzoL6SKxjupQywLjGpuigYsZ+5OVmfZo1mBslxehA8kHWwFQ38eotFoLj6Q==
+  version "5.3.3"
+  resolved "https://registry.yarnpkg.com/ssh-config/-/ssh-config-5.3.3.tgz#dd7f2e6139aee664ac8b4a79a303f8de2b4c2702"
+  integrity sha512-wvrNjUzm972ycXCZzt20RxRgrjcvC7qnITEkmsY5vt0+45Nx9jzL+NROLKcWt6uxziHAwIGLmIgIpmvkGoOUFw==
 
 stack-trace@0.0.x:
   version "0.0.10"
