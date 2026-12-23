@@ -79,6 +79,8 @@ $modal-header-border-color:      transparent;
 $modal-footer-border-color:      transparent;
 
 $form-check-input-width: 1.4em;
+// The default border color matches $input-bg, so unchecked boxes blend into the background
+$form-check-input-border: var(--bs-border-width) solid var(--theme-fg-more-2);
 $form-switch-width: 2.5em;
 
 $input-placeholder-color: var(--theme-fg-more-2);
