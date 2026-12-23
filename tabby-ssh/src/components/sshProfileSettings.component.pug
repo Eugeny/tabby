@@ -186,7 +186,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 .list-group.mb-2
                     .list-group-item.d-flex.align-items-center.p-1.ps-3(*ngFor='let path of profile.options.privateKeys')
                         i.fas.fa-key
-                        .no-wrap.me-auto {{path}}
+                        .no-wrap.me-auto([ngbTooltip]='path') {{path}}
                         button.btn.btn-link((click)='removePrivateKey(path)')
                             i.fas.fa-trash
                 button.btn.btn-secondary((click)='addPrivateKey()')
