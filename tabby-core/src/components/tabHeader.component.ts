@@ -28,6 +28,8 @@ export class TabHeaderComponent extends BaseComponent {
     @Input() progress: TabProgress
     Platform = Platform
 
+    private _tabDragActive = false
+
     constructor (
         public app: AppService,
         public config: ConfigService,
@@ -37,6 +39,9 @@ export class TabHeaderComponent extends BaseComponent {
         private zone: NgZone,
     ) {
         super()
+        this.subscribeUntilDestroyed(this.app.tabDragActive$, tab => {
+            this._tabDragActive = !!tab
+        })
     }
 
     ngOnInit () {
@@ -97,7 +102,14 @@ export class TabHeaderComponent extends BaseComponent {
     }
 
     @HostListener('mouseup', ['$event']) async onMouseUp ($event: MouseEvent) {
-        if ($event.which === 2) {
+        // Do not switch tabs if a drag is in progress
+        if (this._tabDragActive) {
+            return
+        }
+        if ($event.which === 1 && !this.active) {
+            // Left-click on non-active tab: switch to it
+            this.app.selectTab(this.tab)
+        } else if ($event.which === 2) {
             this.app.closeTab(this.tab, true)
         }
     }
