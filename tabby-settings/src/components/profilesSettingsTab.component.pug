@@ -57,7 +57,12 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
 
                 ng-container(*ngIf='!group.collapsed')
                     ng-container(*ngFor='let profile of group.profiles')
-                        .collapse-item.d-flex.align-items-center.p-1.ps-4(*ngIf='isProfileVisible(profile)', [class.list-group-item-action]='!profile.isBuiltin', (click)='profile.isBuiltin ? null : editProfile(profile)')
+                        .collapse-item.d-flex.align-items-center.p-1.ps-4(
+                            *ngIf='isProfileVisible(profile)', 
+                            [class.list-group-item-action]='!profile.isBuiltin', 
+                            (click)='editProfile(profile)',
+                            [ngbTooltip]='profile.isBuiltin ? "Built-in profiles are read-only. Duplicate to customize." : null'
+                        )
                             profile-icon.ms-1([icon]='profile.icon', [color]='profile.color')
                             span.ms-3.no-wrap {{ profile.name }}
                             .text-muted.no-wrap.ms-2 {{ getDescription(profile) }}

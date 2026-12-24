@@ -2,7 +2,7 @@ import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import deepClone from 'clone-deep'
 import { Component, Inject } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { ConfigService, HostAppService, Profile, SelectorService, ProfilesService, PlatformService, BaseComponent, PartialProfile, ProfileProvider, TranslateService, Platform, ProfileGroup, PartialProfileGroup, QuickConnectProfileProvider } from 'tabby-core'
+import { ConfigService, HostAppService, Profile, SelectorService, ProfilesService, PlatformService, BaseComponent, PartialProfile, ProfileProvider, TranslateService, Platform, ProfileGroup, PartialProfileGroup, QuickConnectProfileProvider, NotificationsService } from 'tabby-core'
 import { EditProfileModalComponent } from './editProfileModal.component'
 import { EditProfileGroupModalComponent, EditProfileGroupModalComponentResult } from './editProfileGroupModal.component'
 
@@ -38,6 +38,7 @@ export class ProfilesSettingsTabComponent extends BaseComponent {
         private profilesService: ProfilesService,
         private selector: SelectorService,
         private ngbModal: NgbModal,
+        private notifications: NotificationsService,
         private platform: PlatformService,
         private translate: TranslateService,
     ) {
@@ -111,6 +112,10 @@ export class ProfilesSettingsTabComponent extends BaseComponent {
     }
 
     async editProfile (profile: PartialProfile<Profile>): Promise<void> {
+        if (profile.isBuiltin) {
+            this.notifications.notice(this.translate.instant('Built-in profiles are read-only. Duplicate the profile to customize it.'))
+            return
+        }
         const result = await this.showProfileEditModal(profile)
         if (!result) {
             return
