@@ -71,7 +71,8 @@ export class ProfilesService {
     */
     getConfigProxyForProfile <T extends Profile> (profile: PartialProfile<T>, options?: { skipGlobalDefaults?: boolean, skipGroupDefaults?: boolean }): FullyDefined<T> & ConfigProxy<FullyDefined<T>> {
         const defaults = this.getProfileDefaults(profile, options).reduce(configMerge, {})
-        return new ConfigProxy(profile, defaults) as any
+        // Reading an inherited value must not turn it into the profile's own value
+        return new ConfigProxy(profile, defaults, false) as any
     }
 
     /*
