@@ -2,7 +2,7 @@ import * as fs from 'fs/promises'
 import * as crypto from 'crypto'
 import * as tmp from 'tmp-promise'
 import { Injectable } from '@angular/core'
-import { ConfigService, FileProvidersService, HostAppService, Platform, PlatformService } from 'tabby-core'
+import { ConfigService, FileProvidersService, HostAppService, Platform, PlatformService, ProfilesService } from 'tabby-core'
 import { SSHSession } from '../session/ssh'
 import { SSHProfile } from '../api'
 import { PasswordStorageService } from './passwordStorage.service'
@@ -17,6 +17,7 @@ export class SSHService {
         hostApp: HostAppService,
         private platform: PlatformService,
         private fileProviders: FileProvidersService,
+        private profilesService: ProfilesService,
     ) {
         if (hostApp.platform === Platform.Windows) {
             this.detectedWinSCPPath = platform.getWinSCPPath()
@@ -66,8 +67,10 @@ export class SSHService {
         }
         let tmpFile: tmp.FileResult|null = null
         if (profile.options.jumpHost) {
-            const jumpHostProfile = this.config.store.profiles.find(x => x.id === profile.options.jumpHost) ?? null
-            const xTunnelParams = await this.generateWinSCPXTunnelURI(jumpHostProfile)
+            const jumpHostProfile = this.config.store.profiles.find(x => x.id === profile.options.jumpHost)
+            const xTunnelParams = await this.generateWinSCPXTunnelURI(
+                jumpHostProfile ? this.profilesService.getConfigProxyForProfile<SSHProfile>(jumpHostProfile) : null,
+            )
             uri += xTunnelParams.uri ?? ''
             tmpFile = xTunnelParams.privateKeyFile ?? null
         }

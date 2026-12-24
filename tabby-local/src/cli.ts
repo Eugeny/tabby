@@ -99,9 +99,15 @@ export class OpenPathCLIHandler extends CLIHandler {
 
         if (opAsPath && await fs.exists(opAsPath)) {
             if (opAsPath.endsWith('.sh') || opAsPath.endsWith('.command')) {
-                profile.options!.pauseAfterExit = true
-                profile.options?.args?.push(opAsPath)
-                this.terminal.openTab(profile)
+                const { options } = this.profiles.getConfigProxyForProfile(profile)
+                this.terminal.openTab({
+                    ...profile,
+                    options: {
+                        ...options,
+                        args: [...options.args, opAsPath],
+                        pauseAfterExit: true,
+                    },
+                })
                 this.hostWindow.bringToFront()
                 return true
             } else if (opAsPath.endsWith('.bat')) {

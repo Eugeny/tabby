@@ -55,13 +55,21 @@ export type FullyDefined<T> = T extends object
 /** @hidden */
 // eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
 export class ConfigProxy<T extends AnyRec> {
-    constructor (real: Partial<T>, defaults: T) {
+    /**
+     * @param storeReadDefaults when a default array or `__nonStructural` object is read, put the
+     * returned copy into `real` right away, so that later in-place changes to it are not lost.
+     * If disabled, in-place changes only get into `real` on `__cleanup()`.
+     */
+    constructor (real: Partial<T>, defaults: T, storeReadDefaults = true) {
+        // Copies of defaults that were read, but aren't stored in `real`
+        const readDefaults: Partial<T> = {}
+
         for (const key in defaults) {
             if (isStructuralMember(defaults[key])) {
                 if (!real[key]) {
                     real[key] = {} as any
                 }
-                const proxy = new ConfigProxy(real[key] as any, defaults[key])
+                const proxy = new ConfigProxy(real[key] as any, defaults[key], storeReadDefaults)
                 Object.defineProperty(
                     this,
                     key,
@@ -93,16 +101,20 @@ export class ConfigProxy<T extends AnyRec> {
             } else {
                 if (isNonStructuralObjectMember(defaults[key])) {
                     // The object might be modified outside
-                    real[key] = this.__getDefault(key)
-                    delete real[key].__nonStructural
-                    return real[key]
+                    const target = storeReadDefaults ? real : readDefaults
+                    target[key] ??= this.__getDefault(key)
+                    return target[key]
                 }
                 return this.__getDefault(key)
             }
         }
 
         this.__getDefault = (key: keyof T) => { // eslint-disable-line @typescript-eslint/unbound-method
-            return deepClone(defaults[key])
+            const value = deepClone(defaults[key])
+            if (isNonStructuralObjectMember(value)) {
+                delete value.__nonStructural
+            }
+            return value
         }
 
         this.__setDefaults = (newDefaults: T) => { // eslint-disable-line @typescript-eslint/unbound-method
@@ -110,11 +122,15 @@ export class ConfigProxy<T extends AnyRec> {
                 if (isStructuralMember(defaults[key]) && isStructuralMember(newDefaults[key])) {
                     (this as any)[key].__setDefaults(newDefaults[key])
                 }
+                // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+                delete readDefaults[key]
             }
             defaults = newDefaults
         }
 
         this.__setValue = (key: keyof T, value: any) => { // eslint-disable-line @typescript-eslint/unbound-method
+            // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+            delete readDefaults[key]
             if (deepEqual(value, this.__getDefault(key))) {
                 // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
                 delete real[key]
