@@ -261,6 +261,15 @@ div.mt-4
             (ngModelChange)='config.save()',
         )
 
+    .form-line
+        .header
+            .title(translate) Restore terminal history on app start
+            .description(translate) When disabled, tabs are restored without the previous scrollback buffer history
+        toggle(
+            [(ngModel)]='config.store.terminal.restoreHistory',
+            (ngModelChange)='config.save()',
+        )
+
 div.mt-4(*ngIf='hostApp.platform === Platform.Windows')
     h3(translate) Windows
 

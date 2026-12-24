@@ -413,7 +413,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         this.frontendIsReady = true
         if (this.savedState) {
             this.frontend!.restoreState(this.savedState)
-            if (!this.savedStateIsLive) {
+            if (!this.savedStateIsLive && this.config.store.terminal.restoreHistory) {
                 this.frontend!.write('\r\n\r\n')
                 this.frontend!.write(colors.bgWhite.black(' * ') + colors.bgBlackBright.white(' History restored '))
                 this.frontend!.write('\r\n\r\n')

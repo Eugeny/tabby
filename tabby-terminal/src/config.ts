@@ -64,7 +64,7 @@ export class TerminalConfigProvider extends ConfigProvider {
             sixel: true,
             minimumContrastRatio: 4,
             paletteGenerate: false,
-            paletteHarmonious: false,
+            restoreHistory: true,
             replaceNewlinesWithSpacesOnPaste: false,
             trimWhitespaceOnPaste: true,
         },
