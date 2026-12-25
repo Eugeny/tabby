@@ -6,7 +6,7 @@ import { ToastrModule } from 'ngx-toastr'
 import { NgxFilesizeModule } from 'ngx-filesize'
 import TabbyCoreModule, { ConfigProvider, TabRecoveryProvider, HotkeyProvider, ProfileProvider, CommandProvider } from 'tabby-core'
 import { SettingsTabProvider } from 'tabby-settings'
-import TabbyTerminalModule from 'tabby-terminal'
+import TabbyTerminalModule, { TerminalDecorator } from 'tabby-terminal'
 
 import { SSHProfileSettingsComponent } from './components/sshProfileSettings.component'
 import { SSHPortForwardingModalComponent } from './components/sshPortForwardingModal.component'
@@ -26,6 +26,7 @@ import { SSHProfilesService } from './profiles'
 import { CommonSFTPContextMenu } from './sftpContextMenu'
 import { SFTPCreateDirectoryModalComponent } from './components/sftpCreateDirectoryModal.component'
 import { SSHCommandProvider } from './commands'
+import { LogLevelHighlighterDecorator } from './decorators/logLevelHighlighter'
 
 /** @hidden */
 @NgModule({
@@ -46,6 +47,7 @@ import { SSHCommandProvider } from './commands'
         { provide: CommandProvider, useExisting: SSHCommandProvider, multi: true },
         { provide: ProfileProvider, useExisting: SSHProfilesService, multi: true },
         { provide: CommandProvider, useExisting: CommonSFTPContextMenu, multi: true },
+        { provide: TerminalDecorator, useClass: LogLevelHighlighterDecorator, multi: true },
     ],
     declarations: [
         SSHProfileSettingsComponent,
