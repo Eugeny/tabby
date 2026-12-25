@@ -5,3 +5,88 @@ sftp-panel {
     bottom: 0;
     z-index: 5;
 }
+
+.host-metrics-bar {
+    flex: 0 0 30px;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    min-width: 0;
+    padding: 0 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(18, 20, 24, 0.96);
+    color: rgba(255, 255, 255, 0.9);
+    font-size: 11px;
+    line-height: 1;
+
+    .metrics-host,
+    .metrics-loading,
+    .metrics-unavailable,
+    .metrics-uptime,
+    .host-metric {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+    }
+
+    .metrics-host {
+        min-width: 0;
+        color: rgba(255, 255, 255, 0.65);
+
+        span {
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+    }
+
+    .metrics-loading,
+    .metrics-uptime {
+        color: rgba(255, 255, 255, 0.62);
+    }
+
+    .metrics-unavailable {
+        color: #f0b44d;
+    }
+
+    .metrics-stale-icon {
+        color: #f0b44d;
+        font-size: 10px;
+    }
+
+    .host-metric {
+        strong {
+            min-width: 30px;
+            font-variant-numeric: tabular-nums;
+            text-align: right;
+        }
+    }
+
+    .metric-label {
+        color: rgba(255, 255, 255, 0.58);
+        width: 28px;
+    }
+
+    .metric-gauge {
+        width: 54px;
+        height: 4px;
+        overflow: hidden;
+        border-radius: 3px;
+        background: rgba(255, 255, 255, 0.15);
+    }
+
+    .metric-gauge-value {
+        height: 100%;
+        border-radius: inherit;
+        background: #45b889;
+        transition: width 250ms ease, background-color 250ms ease;
+
+        &.warning {
+            background: #e2aa46;
+        }
+
+        &.critical {
+            background: #e05b62;
+        }
+    }
+}

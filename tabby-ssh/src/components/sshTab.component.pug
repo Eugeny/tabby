@@ -55,3 +55,34 @@ keyboard-interactive-auth-panel.bg-dark(
     (click)='$event.stopPropagation()',
     (done)='activeKIPrompt = null; frontend?.focus()'
 )
+
+.host-metrics-bar(*ngIf='profile.options.showSystemMetrics && session?.open')
+    .metrics-host
+        i.fas.fa-server
+        span {{profile.options.host}}
+        i.fas.fa-triangle-exclamation.metrics-stale-icon(*ngIf='metricsStale', [title]='metricsError')
+    .metrics-loading(*ngIf='!systemMetrics && !metricsUnavailable')
+        i.fas.fa-circle-notch.fa-spin
+        span Loading host metrics
+    .metrics-unavailable(*ngIf='metricsUnavailable')
+        i.fas.fa-triangle-exclamation
+        span([title]='metricsError') Host metrics unavailable
+    ng-container(*ngIf='systemMetrics')
+        .host-metric(title='CPU utilization')
+            span.metric-label CPU
+            .metric-gauge
+                .metric-gauge-value([style.width]='systemMetrics.cpuPercent + "%"', [class.warning]='systemMetrics.cpuPercent >= 70', [class.critical]='systemMetrics.cpuPercent >= 90')
+            strong {{systemMetrics.cpuPercent}}%
+        .host-metric(title='Memory utilization')
+            span.metric-label RAM
+            .metric-gauge
+                .metric-gauge-value([style.width]='systemMetrics.memoryPercent + "%"', [class.warning]='systemMetrics.memoryPercent >= 70', [class.critical]='systemMetrics.memoryPercent >= 90')
+            strong {{systemMetrics.memoryPercent}}%
+        .host-metric(title='System disk utilization')
+            span.metric-label DISK
+            .metric-gauge
+                .metric-gauge-value([style.width]='systemMetrics.diskPercent + "%"', [class.warning]='systemMetrics.diskPercent >= 80', [class.critical]='systemMetrics.diskPercent >= 95')
+            strong {{systemMetrics.diskPercent}}%
+        .metrics-uptime(title='Uptime')
+            i.fas.fa-clock
+            span {{formatUptime(systemMetrics.uptimeSeconds)}}

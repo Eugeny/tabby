@@ -20,6 +20,7 @@ import { supportedAlgorithms } from '../algorithms'
 import { requestShellPTY, SSHShellChannelOptions } from './shellChannel'
 import * as russh from 'russh'
 import { selectNextAuthMethod, updateAuthPlanAfterFailure } from './authMethodSelection'
+import { buildLinuxMetricsCommand, buildWindowsMetricsCommand, parseSystemMetricsOutput, SystemMetrics } from '../services/systemMetrics'
 import { bridgeSocketToChannel } from './socketChannel'
 
 const WINDOWS_OPENSSH_AGENT_PIPE = '\\\\.\\pipe\\openssh-ssh-agent'
@@ -130,6 +131,9 @@ export class SSHSession {
     private knownHosts: SSHKnownHostsService
     private privateKeyImporters: AutoPrivateKeyLocator[]
     private previouslyDisconnected = false
+    private metricsPlatform: SystemMetrics['platform']|null = null
+    private lastSystemMetrics: { value: SystemMetrics, sampledAt: number }|null = null
+    private systemMetricsRequest: Promise<SystemMetrics>|null = null
     private destroyed = false
 
     get isReusable (): boolean {
@@ -268,6 +272,116 @@ export class SSHSession {
             this.allAuthMethods.push({ type: 'prompt-password' })
         }
         this.allAuthMethods.push({ type: 'hostbased' })
+    }
+
+    async getSystemMetrics (): Promise<SystemMetrics> {
+        const now = Date.now()
+        if (this.lastSystemMetrics && now - this.lastSystemMetrics.sampledAt < 8000) {
+            return this.lastSystemMetrics.value
+        }
+        if (this.systemMetricsRequest) {
+            return this.systemMetricsRequest
+        }
+
+        this.systemMetricsRequest = this.fetchSystemMetrics()
+        try {
+            const value = await this.systemMetricsRequest
+            this.lastSystemMetrics = { value, sampledAt: Date.now() }
+            return value
+        } finally {
+            this.systemMetricsRequest = null
+        }
+    }
+
+    private async fetchSystemMetrics (): Promise<SystemMetrics> {
+        const candidates = this.metricsPlatform === 'linux'
+            ? [{ platform: 'linux' as const, command: buildLinuxMetricsCommand() }]
+            : this.metricsPlatform === 'windows'
+                ? [{ platform: 'windows' as const, command: buildWindowsMetricsCommand() }]
+                : [
+                    { platform: 'linux' as const, command: buildLinuxMetricsCommand() },
+                    { platform: 'windows' as const, command: buildWindowsMetricsCommand() },
+                ]
+        let lastError: unknown = null
+
+        for (const candidate of candidates) {
+            try {
+                const output = await this.executeRemoteCommand(candidate.command)
+                const metrics = parseSystemMetricsOutput(output)
+                if (metrics) {
+                    this.metricsPlatform = metrics.platform
+                    return metrics
+                }
+                const error = new Error(`Remote ${candidate.platform} metrics command returned no valid metrics (output: ${output.length} bytes)`)
+                lastError = error
+                this.logger.warn(error.message)
+            } catch (error) {
+                lastError = error
+                this.logger.warn(`Remote ${candidate.platform} metrics command failed: ${error}`)
+            }
+        }
+
+        throw lastError instanceof Error ? lastError : new Error('Remote host metrics are unavailable')
+    }
+
+    private async executeRemoteCommand (command: string): Promise<string> {
+        if (!(this.ssh instanceof russh.AuthenticatedSSHClient)) {
+            throw new Error('SSH session is not authenticated')
+        }
+
+        const newChannel = await this.ssh.openSessionChannel()
+        const channel = await this.ssh.activateChannel(newChannel)
+        const chunks: Buffer[] = []
+        const maxOutputBytes = 16 * 1024
+        let outputBytes = 0
+        let resolveOutput: ((value: string) => void)|null = null
+        let rejectOutput: ((reason: Error) => void)|null = null
+        const output = new Promise<string>((resolve, reject) => {
+            resolveOutput = resolve
+            rejectOutput = reject
+        })
+        const append = (data: Uint8Array) => {
+            if (outputBytes >= maxOutputBytes) {
+                return
+            }
+            const chunk = Buffer.from(data).subarray(0, maxOutputBytes - outputBytes)
+            chunks.push(chunk)
+            outputBytes += chunk.length
+        }
+        let outputFinished = false
+        const finishOutput = () => {
+            if (!outputFinished) {
+                outputFinished = true
+                resolveOutput?.(Buffer.concat(chunks).toString('utf8'))
+            }
+        }
+        const failOutput = (error: unknown) => {
+            if (!outputFinished) {
+                outputFinished = true
+                rejectOutput?.(error instanceof Error ? error : new Error(String(error)))
+            }
+        }
+        const subscriptions = [
+            channel.data$.subscribe({ next: append, error: failOutput }),
+            channel.extendedData$.subscribe({ next: event => append(event[1]), error: failOutput }),
+            channel.eof$.subscribe(finishOutput),
+            channel.closed$.subscribe(finishOutput),
+        ]
+        let rejectTimedOut: ((reason: Error) => void)|null = null
+        const timedOut = new Promise<never>((resolvePromise, rejectPromise) => {
+            void resolvePromise
+            rejectTimedOut = rejectPromise
+        })
+        const timeout = setTimeout(() => rejectTimedOut?.(new Error('Remote metrics command timed out after 12 seconds')), 12_000)
+
+        try {
+            await Promise.race([channel.requestExec(command), timedOut])
+            return await Promise.race([output, timedOut])
+        } finally {
+            clearTimeout(timeout)
+            subscriptions.forEach(subscription => subscription.unsubscribe())
+            await channel.close().catch(() => undefined)
+        }
     }
 
     private async populateStoredPasswordsForResolvedUsername (): Promise<void> {

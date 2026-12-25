@@ -96,6 +96,15 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                         [(ngModel)]='profile.options.httpProxyPort',
                     )
 
+            .form-check.form-switch.mb-3
+                input.form-check-input(
+                    type='checkbox',
+                    id='showSystemMetrics',
+                    [(ngModel)]='profile.options.showSystemMetrics',
+                )
+                label.form-check-label(for='showSystemMetrics', translate) Show remote server metrics
+                .text-muted.small(translate) Poll CPU, memory, system disk usage and uptime over SSH every 10 seconds.
+
             .mb-3
                 label(translate) Username
                 input.form-control(
