@@ -1,0 +1,37 @@
+! Dark terminal palette documented for MobaXterm 23.2.
+! Reference: https://doc-cloudflare.prodev.cn/docs/tools/mobaXterm
+*.foreground:  #ececec
+*.background:  #1e1e1e
+*.cursorColor: #b4b4c0
+!
+! Black
+*.color0:      #1e1e1e
+*.color8:      #808080
+!
+! Red
+*.color1:      #ff6060
+*.color9:      #ff8080
+!
+! Green
+*.color2:      #0eb16c
+*.color10:     #18ed93
+!
+! Yellow
+*.color3:      #bebe12
+*.color11:     #dedc12
+!
+! Blue
+*.color4:      #1296be
+*.color12:     #1bbae9
+!
+! Magenta
+*.color5:      #ff4dff
+*.color13:     #ff7dff
+!
+! Cyan
+*.color6:      #54ccef
+*.color14:     #8eddf4
+!
+! White
+*.color7:      #cccccc
+*.color15:     #cccccc
