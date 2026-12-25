@@ -16,6 +16,15 @@ h3 SSH
         (ngModelChange)='config.save()',
     )
 
+.form-line
+    .header
+        .title(translate) Highlight DevOps log levels and states
+        .description(translate) Colorize labels such as ERROR, WARN, FAILED, HEALTHY, RUNNING, and CrashLoopBackOff in terminal output.
+    toggle(
+        [(ngModel)]='config.store.ssh.highlightLogLevels',
+        (ngModelChange)='config.save()',
+    )
+
 .form-line(*ngIf='hostApp.platform === Platform.Windows')
     .header
         .title(translate) WinSCP path
