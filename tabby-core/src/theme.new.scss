@@ -358,7 +358,7 @@ hotkey-input-modal {
     }
 }
 
-.list-group-item svg {
+.list-group-item svg:not(:where(profile-icon *)) {
     fill: var(--bs-body-color);
     fill-opacity: 0.75;
 }
