@@ -189,7 +189,19 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     async getRecoveryToken (options?: GetRecoveryTokenOptions): Promise<RecoveryToken> {
         const token = await super.getRecoveryToken(options)
         if (this.profile.options.rememberCwd) {
-            const cwd = await this.session?.getWorkingDirectory() ?? this.profile.options.cwd
+            // Bound the cwd lookup so closing a tab or window never waits on the
+            // shell session; fall back to the profile cwd on timeout.
+            let timeout: ReturnType<typeof setTimeout>|undefined
+            const cwd = await Promise.race([
+                this.session?.getWorkingDirectory() ?? Promise.resolve(null),
+                new Promise<null>(resolve => {
+                    timeout = setTimeout(() => resolve(null), 500)
+                }),
+            ]).finally(() => {
+                if (timeout) {
+                    clearTimeout(timeout)
+                }
+            }) ?? this.profile.options.cwd
             if (cwd) {
                 token.profile = {
                     ...token.profile,
