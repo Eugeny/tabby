@@ -19,6 +19,7 @@ import { BaseTerminalProfile } from '../api/interfaces'
 import { getXtermBackgroundColor } from '../helpers'
 import { generatePalette } from '../generatePalette'
 import { disposeWebglAddon } from './webglAddon'
+import { patchDecorationSortedList } from './xtermDecorationPatch'
 import './xterm.css'
 
 const COLOR_NAMES = [
@@ -161,6 +162,13 @@ export class XTermFrontend extends Frontend {
         })
         this.flowControl = new FlowControl(this.xterm)
         this.xtermCore = this.xterm['_core']
+
+        // xterm 6.0.0 leaks disposed decorations in its sorted decoration list
+        // whenever its own code disposes a marker (scrollback trim, line erase,
+        // line delete), which leaves colored blocks on screen. See
+        // xtermDecorationPatch.ts for the failure mode and why the fix lives
+        // here instead of in the (minified, prebuilt) xterm package.
+        patchDecorationSortedList(this.xtermCore._decorationService)
 
         // xterm.js#6054 does this in _keyDown itself. Keep the workaround at
         // that boundary so Shift cannot overwrite a previous keydown's state.
