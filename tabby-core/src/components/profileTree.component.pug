@@ -29,6 +29,7 @@
                 ng-container(*ngIf='!group.collapsed')
                     ng-container(*ngFor='let profile of group.profiles')
                         a.tree-item(
+                            (click)='onProfileClick(profile)',
                             (dblclick)='launchProfile(profile)',
                             [style.paddingLeft.px]='(depth + 1) * 20',
                             (contextmenu)='profileContextMenu(profile, $event)',
@@ -36,7 +37,8 @@
                         )
                             .fw-20
                                 profile-icon.ms-1([icon]='profile.icon', [color]='profile.color')
-                            span.ms-2.no-wrap {{ profile.name }}
+                            span.ms-2.no-wrap([class.fw-bold]='profile.id && profile.id === activeProfileId') {{ profile.name }}
+                            .fa.fa-fw.fas.fa-eye.ms-2.text-success.opacity-75(*ngIf='profile.id && profile.id === activeProfileId', title='Active tab')
 
                             .actions
                                 .action((click)='launchProfile(profile)')

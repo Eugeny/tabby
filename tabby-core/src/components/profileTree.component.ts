@@ -11,6 +11,7 @@ import { PlatformService } from '../api/platform'
 import { ProfileProvider } from '../api/index'
 import { PartialProfileGroup, ProfileGroup, PartialProfile, Profile } from '../index'
 import { BaseComponent } from './base.component'
+import { BaseTabComponent } from './baseTab.component'
 
 interface CollapsableProfileGroup extends ProfileGroup {
     collapsed: boolean
@@ -30,6 +31,7 @@ export class ProfileTreeComponent extends BaseComponent {
     filteredProfiles: PartialProfile<Profile>[] = []
     @Input() filter = ''
 
+    activeProfileId: string | null = null
 
     panelMinWidth = 200
     panelMaxWidth = 600
@@ -205,7 +207,39 @@ export class ProfileTreeComponent extends BaseComponent {
     }
 
     private async tabStateChanged (): Promise<void> {
-        // TODO: show active tab in the side panel with eye icon
+        const activeTab = this.app.activeTab
+        this.activeProfileId = (activeTab as any)?.profile?.id ?? null
+    }
+
+    async onProfileClick (profile: PartialProfile<Profile>): Promise<void> {
+        const tab = await this.findMatchingTab(profile)
+        if (tab) {
+            this.app.selectTab(tab)
+        } else {
+            await this.profilesService.launchProfile(profile)
+        }
+    }
+
+    private async findMatchingTab (profile: PartialProfile<Profile>): Promise<BaseTabComponent | null> {
+        const profileId = profile.id
+        if (!profileId) { return null }
+
+        // Get all tabs from all split tabs, ordered by most recently used
+        const allTabs = this.app.mruTabs
+
+        // Find the most recently active tab that matches this profile
+        for (const tab of allTabs) {
+            const tabProfileId = (tab as any).profile?.id
+            if (tabProfileId === profileId) {
+                // Check if the session is actually active
+                const session = (tab as any).session
+                if (session?.open) {
+                    return tab as any
+                }
+            }
+        }
+
+        return null
     }
 
     async launchProfile<P extends Profile> (profile: PartialProfile<P>): Promise<any> {
