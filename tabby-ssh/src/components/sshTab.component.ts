@@ -11,6 +11,7 @@ import { SSHPortForwardingModalComponent } from './sshPortForwardingModal.compon
 import { SSHProfile } from '../api'
 import { SSHShellSession } from '../session/shell'
 import { SSHMultiplexerService } from '../services/sshMultiplexer.service'
+import { getMetricsPollIntervalMs, SystemMetrics } from '../services/systemMetrics'
 
 /** @hidden */
 @Component({
@@ -30,6 +31,12 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     sftpPath = '/'
     enableToolbar = true
     activeKIPrompt: KeyboardInteractivePrompt|null = null
+    systemMetrics: SystemMetrics|null = null
+    metricsUnavailable = false
+    metricsStale = false
+    metricsError: string|null = null
+    private metricsTimer: ReturnType<typeof setTimeout>|null = null
+    private metricsPollInFlight = false
 
     constructor (
         injector: Injector,
@@ -56,6 +63,15 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                 case 'end':
                     this.sendInput('\x1bOF' )
                     break
+            }
+        })
+
+        // Refresh as soon as the tab regains focus so a stale bar does not
+        // wait for the next polling tick (the base class sets hasFocus before
+        // this subscription runs).
+        this.subscribeUntilDestroyed(this.focused$, () => {
+            if (this.profile.options.showSystemMetrics && (this.metricsStale || !this.systemMetrics)) {
+                void this.refreshSystemMetrics()
             }
         })
 
@@ -184,6 +200,97 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                 return
             }
         }
+        this.startSystemMetricsPolling()
+    }
+
+    private startSystemMetricsPolling (): void {
+        if (this.metricsTimer) {
+            clearTimeout(this.metricsTimer)
+            this.metricsTimer = null
+        }
+        this.systemMetrics = null
+        this.metricsUnavailable = false
+        this.metricsStale = false
+        this.metricsError = null
+        if (!this.profile.options.showSystemMetrics || !this.sshSession) {
+            return
+        }
+        void this.refreshSystemMetrics()
+        this.scheduleNextMetricsPoll()
+    }
+
+    private scheduleNextMetricsPoll (): void {
+        if (this.metricsTimer) {
+            clearTimeout(this.metricsTimer)
+            this.metricsTimer = null
+        }
+        if (!this.profile.options.showSystemMetrics || !this.sshSession?.open) {
+            return
+        }
+        const delayMs = getMetricsPollIntervalMs(this.systemMetrics?.platform ?? null)
+        this.metricsTimer = setTimeout(() => {
+            this.metricsTimer = null
+            if (!this.profile.options.showSystemMetrics || !this.sshSession?.open) {
+                return
+            }
+            if (this.hasFocus) {
+                void this.refreshSystemMetrics()
+            }
+            this.scheduleNextMetricsPoll()
+        }, delayMs)
+    }
+
+    private async refreshSystemMetrics (): Promise<void> {
+        if (this.metricsPollInFlight || !this.sshSession?.open || !this.hasFocus) {
+            return
+        }
+        this.metricsPollInFlight = true
+        try {
+            this.systemMetrics = await this.sshSession.getSystemMetrics()
+            this.metricsUnavailable = false
+            this.metricsStale = false
+            this.metricsError = null
+        } catch (error) {
+            // Keep the last good sample on screen and mark it stale; only claim
+            // "unavailable" when there is nothing to show at all.
+            if (this.systemMetrics) {
+                this.metricsStale = true
+            } else {
+                this.metricsUnavailable = true
+            }
+            this.metricsError = error instanceof Error ? error.message : String(error)
+        } finally {
+            this.metricsPollInFlight = false
+            this.scheduleNextMetricsPoll()
+        }
+    }
+
+    get metricsPlatformIcon (): string {
+        switch (this.systemMetrics?.platform) {
+            case 'linux':
+                return 'fab fa-linux'
+            case 'windows':
+                return 'fab fa-windows'
+            case 'macos':
+                return 'fab fa-apple'
+            case 'freebsd':
+                return 'fab fa-freebsd'
+            case 'esxi':
+                return 'fas fa-layer-group'
+            case 'openwrt':
+                return 'fas fa-wifi'
+            case 'mikrotik':
+                return 'fas fa-network-wired'
+            default:
+                return 'fas fa-server'
+        }
+    }
+
+    formatUptime (seconds: number): string {
+        const days = Math.floor(seconds / 86400)
+        const hours = Math.floor((seconds % 86400) / 3600)
+        const minutes = Math.floor((seconds % 3600) / 60)
+        return days ? `${days}d ${hours}h` : `${hours}h ${minutes}m`
     }
 
     async getRecoveryToken (options?: GetRecoveryTokenOptions): Promise<RecoveryToken> {
@@ -245,5 +352,13 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         return super.isSessionExplicitlyTerminated() ||
         this.recentInputs.charCodeAt(this.recentInputs.length - 1) === 4 ||
         this.recentInputs.endsWith('exit\r')
+    }
+
+    ngOnDestroy (): void {
+        if (this.metricsTimer) {
+            clearTimeout(this.metricsTimer)
+            this.metricsTimer = null
+        }
+        super.ngOnDestroy()
     }
 }
