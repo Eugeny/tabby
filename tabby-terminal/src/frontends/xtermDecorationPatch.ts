@@ -21,7 +21,21 @@
  * Everything is guarded, so if xterm changes its internals the patch
  * degrades to the stock behavior instead of throwing.
  */
-export function patchDecorationSortedList (decorationService: any): void {
+interface DecorationSortedListLike {
+    delete?: (value: unknown) => boolean
+    __tabbyDeletePatched?: boolean
+    _flushCleanupDeleted?: () => void
+    _array?: unknown[]
+    _deletedIndices?: number[]
+    _flushDeletedTask?: { enqueue: (cb: () => void) => void }
+    _flushDeleted?: () => void
+}
+
+interface DecorationServiceLike {
+    _decorations?: DecorationSortedListLike
+}
+
+export function patchDecorationSortedList (decorationService?: DecorationServiceLike|null): void {
     const list = decorationService?._decorations
     if (!list || typeof list.delete !== 'function' || list.__tabbyDeletePatched) {
         return
