@@ -191,16 +191,16 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         if (this.profile.options.rememberCwd) {
             // Bound the cwd lookup so closing a tab or window never waits on the
             // shell session; fall back to the profile cwd on timeout.
-            let timeout: ReturnType<typeof setTimeout>|undefined
+            let onTimeout = (): void => undefined
+            const timedOut = new Promise<null>(resolve => {
+                onTimeout = () => resolve(null)
+            })
+            const timeout = setTimeout(() => onTimeout(), 500)
             const cwd = await Promise.race([
                 this.session?.getWorkingDirectory() ?? Promise.resolve(null),
-                new Promise<null>(resolve => {
-                    timeout = setTimeout(() => resolve(null), 500)
-                }),
+                timedOut,
             ]).finally(() => {
-                if (timeout) {
-                    clearTimeout(timeout)
-                }
+                clearTimeout(timeout)
             }) ?? this.profile.options.cwd
             if (cwd) {
                 token.profile = {

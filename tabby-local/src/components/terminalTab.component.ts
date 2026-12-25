@@ -12,20 +12,20 @@ async function getRecoveryCWD (session: Session|null): Promise<string|null> {
         return null
     }
 
-    let timeout: ReturnType<typeof setTimeout>|undefined
+    let onTimeout = (): void => undefined
+    const timedOut = new Promise<string|null>(resolve => {
+        onTimeout = () => resolve(null)
+    })
+    const timeout = setTimeout(() => onTimeout(), RECOVERY_CWD_TIMEOUT_MS)
     try {
         return await Promise.race([
             session.getWorkingDirectory(),
-            new Promise<string|null>(resolve => {
-                timeout = setTimeout(() => resolve(null), RECOVERY_CWD_TIMEOUT_MS)
-            }),
+            timedOut,
         ])
     } catch {
         return null
     } finally {
-        if (timeout) {
-            clearTimeout(timeout)
-        }
+        clearTimeout(timeout)
     }
 }
 
