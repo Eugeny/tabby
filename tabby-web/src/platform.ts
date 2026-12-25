@@ -55,6 +55,10 @@ export class WebPlatformService extends PlatformService {
         return '1.0'
     }
 
+    setZoomFactor (factor: number): void {
+        (document.body.style as any).zoom = factor === 1 ? '' : String(factor)
+    }
+
     async openExternal (url: string): Promise<void> {
         window.open(url)
     }

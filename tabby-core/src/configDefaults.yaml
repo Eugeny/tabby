@@ -19,6 +19,8 @@ appearance:
   vibrancyType: 'blur'
   lastTabClosesWindow: false
   spaciness: 1
+  uiScale: 1
+  profileTreeFontSize: 1
   colorSchemeMode: 'dark'
 terminal:
   showBuiltinProfiles: true

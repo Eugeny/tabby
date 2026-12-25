@@ -13,6 +13,7 @@ export class ThemesService {
 
     private styleElement: HTMLElement|null = null
     private rootElementStyleBackup = ''
+    private lastUiScale: number|null = null
 
     /** @hidden */
     private constructor (
@@ -157,7 +158,14 @@ export class ThemesService {
             vars['--bs-form-switch-bg'] = `url("data:image/svg+xml,%3csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%27-4 -4 8 8%27%3e%3ccircle r=%273%27 fill=%27${switchBackground}%27/%3e%3c/svg%3e")`
         }
 
-        vars['--spaciness'] = this.getConfigStoreOrDefaults().appearance.spaciness
+        const appearance = this.getConfigStoreOrDefaults().appearance
+        const profileTreeFontSize = this.clamp(
+            Number(appearance.profileTreeFontSize ?? 1) || 1,
+            0.85,
+            1.5,
+        )
+        vars['--spaciness'] = appearance.spaciness
+        vars['--profile-tree-font-size'] = `${Math.round(profileTreeFontSize * 100) / 100}rem`
 
         for (const [bg, fg] of contrastPairs) {
             const colorBg = Color(vars[bg]).hsl()
@@ -173,6 +181,37 @@ export class ThemesService {
         }
 
         document.body.classList.toggle('no-animations', !this.getConfigStoreOrDefaults().accessibility.animations)
+        this.applyUiScale(appearance.uiScale)
+    }
+
+    private clamp (value: number, min: number, max: number): number {
+        return Math.min(max, Math.max(min, value))
+    }
+
+    private applyUiScale (raw?: number): void {
+        const value = Math.round(this.clamp(Number(raw ?? 1) || 1, 0.8, 1.5) * 100) / 100
+        if (this.lastUiScale === value) {
+            return
+        }
+        this.lastUiScale = value
+        this.platform.setZoomFactor(value)
+        requestAnimationFrame(() => window.dispatchEvent(new Event('resize')))
+    }
+
+    async setUiScale (raw: number): Promise<void> {
+        const value = Math.round(this.clamp(Number(raw) || 1, 0.8, 1.5) * 100) / 100
+        this.config.store.appearance.uiScale = value
+        this.applyUiScale(value)
+        await this.config.save()
+    }
+
+    async adjustUiScale (delta: number): Promise<void> {
+        const current = Number(this.config.store.appearance.uiScale ?? 1) || 1
+        await this.setUiScale(current + delta)
+    }
+
+    async resetUiScale (): Promise<void> {
+        await this.setUiScale(1)
     }
 
     private ensureContrast (color: ReturnType<typeof Color>, against: ReturnType<typeof Color>): ReturnType<typeof Color> {

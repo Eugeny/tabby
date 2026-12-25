@@ -101,3 +101,14 @@ hotkeys:
     - '⌘-Shift-P'
   switch-meta-option:
     - '⌘-⌥-O'
+  ui-zoom-in:
+    - '⌘-='
+    - '⌘-Shift-='
+    - '⌘-NumpadAdd'
+  ui-zoom-out:
+    - '⌘--'
+    - '⌘-Shift--'
+    - '⌘-NumpadSubtract'
+  ui-reset-zoom:
+    - '⌘-0'
+    - '⌘-Numpad0'

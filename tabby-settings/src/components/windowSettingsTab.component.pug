@@ -22,6 +22,48 @@ h3.mb-3(translate) Window
         step='0.1'
     )
 
+.form-line
+    .header
+        .title(translate) UI scale
+        .description(translate) Scales the entire interface (Ctrl+= / Ctrl+- / Ctrl+0)
+    .d-flex.align-items-center.gap-2
+        input(
+            type='range',
+            [(ngModel)]='config.store.appearance.uiScale',
+            (change)='saveUiScale()',
+            (mouseup)='saveUiScale()',
+            min='0.8',
+            max='1.5',
+            step='0.05'
+        )
+        span.text-muted.text-nowrap(style='min-width: 3.5rem; text-align: right;') {{uiScalePercent}}%
+        button.btn.btn-secondary.btn-sm(
+            type='button',
+            (click)='resetUiScale()',
+            translate
+        ) Reset
+
+.form-line
+    .header
+        .title(translate) Host list font size
+        .description(translate) Controls the font and icon size in the profile tree
+    .d-flex.align-items-center.gap-2
+        input(
+            type='range',
+            [(ngModel)]='config.store.appearance.profileTreeFontSize',
+            (change)='saveProfileTreeFontSize()',
+            (mouseup)='saveProfileTreeFontSize()',
+            min='0.85',
+            max='1.5',
+            step='0.05'
+        )
+        span.text-muted.text-nowrap(style='min-width: 4.5rem; text-align: right;') {{profileTreeFontSizeLabel}}
+        button.btn.btn-secondary.btn-sm(
+            type='button',
+            (click)='resetProfileTreeFontSize()',
+            translate
+        ) Reset
+
 .form-line(*ngIf='hostApp.platform === Platform.Web')
     .header
         .title(translate) Ask before closing the browser tab

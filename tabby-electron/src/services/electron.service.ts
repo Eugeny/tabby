@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core'
-import { App, IpcRenderer, Shell, Dialog, Clipboard, GlobalShortcut, Screen, AutoUpdater, TouchBar, BrowserWindow, Menu, MenuItem, PowerSaveBlocker, NativeTheme } from 'electron'
+import { App, IpcRenderer, Shell, Dialog, Clipboard, GlobalShortcut, Screen, AutoUpdater, TouchBar, BrowserWindow, Menu, MenuItem, PowerSaveBlocker, NativeTheme, WebFrame } from 'electron'
 import * as remote from '@electron/remote'
 
 export interface MessageBoxResponse {
@@ -11,6 +11,7 @@ export interface MessageBoxResponse {
 export class ElectronService {
     app: App
     ipcRenderer: IpcRenderer
+    webFrame: WebFrame
     shell: Shell
     dialog: Dialog
     clipboard: Clipboard
@@ -31,6 +32,7 @@ export class ElectronService {
         this.shell = electron.shell
         this.clipboard = electron.clipboard
         this.ipcRenderer = electron.ipcRenderer
+        this.webFrame = electron.webFrame
 
         this.process = remote.getGlobal('process')
         this.app = remote.app

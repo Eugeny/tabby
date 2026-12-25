@@ -14,22 +14,28 @@ input {
     scrollbar-width: none;
 
     .fw-20 {
-        width: 20px;
+        width: 1.25em;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
     }
 
     .fas.fa-chevron-right,
     .fas.fa-chevron-down {
-        font-size: .7rem;
+        font-size: .65em;
     }
 
     profile-icon {
-        width: 15px;
-        height: 15px;
+        width: 1em;
+        height: 1em;
+        max-width: none;
     }
 
     .tree-item {
         text-decoration: none;
         color: inherit;
+        font-size: var(--profile-tree-font-size, 1rem);
         padding: calc(.25rem * calc(var(--spaciness) * var(--spaciness))) 0;
         padding-right: .25rem;
         border-radius: .3rem;

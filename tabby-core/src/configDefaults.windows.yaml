@@ -102,5 +102,16 @@ hotkeys:
     - 'Ctrl-Shift-E'
   command-selector:
     - 'Ctrl-Shift-P'
+  ui-zoom-in:
+    - 'Ctrl-='
+    - 'Ctrl-Shift-='
+    - 'Ctrl-NumpadAdd'
+  ui-zoom-out:
+    - 'Ctrl--'
+    - 'Ctrl-Shift--'
+    - 'Ctrl-NumpadSubtract'
+  ui-reset-zoom:
+    - 'Ctrl-0'
+    - 'Ctrl-Numpad0'
 terminal:
   identification: wt
