@@ -66,11 +66,12 @@ export function patchDecorationSortedList (decorationService?: DecorationService
         }
 
         const deletedIndices: number[] | undefined = list._deletedIndices
-        if (!Array.isArray(deletedIndices) || !list._flushDeletedTask || typeof list._flushDeleted !== 'function') {
+        const flushDeleted = list._flushDeleted
+        if (!Array.isArray(deletedIndices) || !list._flushDeletedTask || typeof flushDeleted !== 'function') {
             return false
         }
         if (deletedIndices.length === 0) {
-            list._flushDeletedTask.enqueue(() => list._flushDeleted())
+            list._flushDeletedTask.enqueue(() => flushDeleted.call(list))
         }
         deletedIndices.push(index)
         return true
