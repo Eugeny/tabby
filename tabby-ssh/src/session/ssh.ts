@@ -21,6 +21,7 @@ import { requestShellPTY, SSHShellChannelOptions } from './shellChannel'
 import * as russh from 'russh'
 import { selectNextAuthMethod, updateAuthPlanAfterFailure } from './authMethodSelection'
 import { bridgeSocketToChannel } from './socketChannel'
+import { cancelRemotePortForwards } from './remoteForwards'
 
 const WINDOWS_OPENSSH_AGENT_PIPE = '\\\\.\\pipe\\openssh-ssh-agent'
 
@@ -885,12 +886,21 @@ export class SSHSession {
         this.destroyed = true
         this.open = false
         this.logger.info('Destroying')
+        const remotePorts = this.forwardedPorts.filter(port => port.type === PortForwardType.Remote)
         this.willDestroy.next()
         this.willDestroy.complete()
         this.serviceMessage.complete()
         // `ssh` is only assigned once start() has connected
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         if (!this.previouslyDisconnected && this.ssh) {
+            if (this.ssh instanceof russh.AuthenticatedSSHClient && remotePorts.length > 0) {
+                await cancelRemotePortForwards(this.ssh, remotePorts, {
+                    onError: (port, error) => {
+                        this.logger.warn(`Could not stop remote port forward ${port.host}:${port.port}: ${error}`)
+                    },
+                })
+                this.forwardedPorts = this.forwardedPorts.filter(port => port.type !== PortForwardType.Remote)
+            }
             try {
                 await this.ssh.disconnect()
             } catch (error) {
