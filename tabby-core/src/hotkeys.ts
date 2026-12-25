@@ -20,6 +20,18 @@ export class AppHotkeyProvider extends HotkeyProvider {
             name: this.translate.instant('Toggle fullscreen mode'),
         },
         {
+            id: 'ui-zoom-in',
+            name: this.translate.instant('Zoom in UI'),
+        },
+        {
+            id: 'ui-zoom-out',
+            name: this.translate.instant('Zoom out UI'),
+        },
+        {
+            id: 'ui-reset-zoom',
+            name: this.translate.instant('Reset UI zoom'),
+        },
+        {
             id: 'rename-tab',
             name: this.translate.instant('Rename tab'),
         },

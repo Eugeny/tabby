@@ -12,6 +12,7 @@ import { SplitDirection, SplitTabComponent } from './components/splitTab.compone
 import { BaseTabComponent } from './components/baseTab.component'
 import { PromptModalComponent } from './components/promptModal.component'
 import { TabsService } from './services/tabs.service'
+import { ThemesService } from './services/themes.service'
 import { SplitLayoutProfilesService } from './profiles'
 import { TAB_COLORS } from './utils'
 import { Subscription } from 'rxjs'
@@ -28,6 +29,7 @@ export class CoreCommandProvider extends CommandProvider {
         private ngbModal: NgbModal,
         private tabsService: TabsService,
         private hostWindow: HostWindowService,
+        private themes: ThemesService,
     ) {
         super()
     }
@@ -86,6 +88,27 @@ export class CoreCommandProvider extends CommandProvider {
                 locations: [],
                 hotkey: 'toggle-fullscreen',
                 run: async () => this.hostWindow.toggleFullscreen(),
+            },
+            {
+                id: 'core:ui-zoom-in',
+                label: this.translate.instant('Zoom in UI'),
+                locations: [],
+                hotkey: 'ui-zoom-in',
+                run: async () => this.themes.adjustUiScale(0.05),
+            },
+            {
+                id: 'core:ui-zoom-out',
+                label: this.translate.instant('Zoom out UI'),
+                locations: [],
+                hotkey: 'ui-zoom-out',
+                run: async () => this.themes.adjustUiScale(-0.05),
+            },
+            {
+                id: 'core:ui-reset-zoom',
+                label: this.translate.instant('Reset UI zoom'),
+                locations: [],
+                hotkey: 'ui-reset-zoom',
+                run: async () => this.themes.resetUiScale(),
             },
             ...this.profilesService.getRecentProfiles().map((profile, index) => ({
                 id: `core:recent-profile-${index}`,

@@ -88,17 +88,9 @@ export class TerminalConfigProvider extends ConfigProvider {
                     '⌘-K',
                 ],
                 'select-all': ['⌘-A'],
-                'zoom-in': [
-                    '⌘-=',
-                    '⌘-Shift-=',
-                ],
-                'zoom-out': [
-                    '⌘--',
-                    '⌘-Shift--',
-                ],
-                'reset-zoom': [
-                    '⌘-0',
-                ],
+                'zoom-in': [],
+                'zoom-out': [],
+                'reset-zoom': [],
                 home: ['⌘-Left', 'Home'],
                 end: ['⌘-Right', 'End'],
                 'previous-word': ['⌥-Left'],
@@ -142,17 +134,9 @@ export class TerminalConfigProvider extends ConfigProvider {
                 ],
                 'select-all': ['Ctrl-Shift-A'],
                 clear: [],
-                'zoom-in': [
-                    'Ctrl-=',
-                    'Ctrl-Shift-=',
-                ],
-                'zoom-out': [
-                    'Ctrl--',
-                    'Ctrl-Shift--',
-                ],
-                'reset-zoom': [
-                    'Ctrl-0',
-                ],
+                'zoom-in': [],
+                'zoom-out': [],
+                'reset-zoom': [],
                 home: ['Home'],
                 end: ['End'],
                 'previous-word': ['Ctrl-Left'],
@@ -194,17 +178,9 @@ export class TerminalConfigProvider extends ConfigProvider {
                 ],
                 'select-all': ['Ctrl-Shift-A'],
                 clear: [],
-                'zoom-in': [
-                    'Ctrl-=',
-                    'Ctrl-Shift-=',
-                ],
-                'zoom-out': [
-                    'Ctrl--',
-                    'Ctrl-Shift--',
-                ],
-                'reset-zoom': [
-                    'Ctrl-0',
-                ],
+                'zoom-in': [],
+                'zoom-out': [],
+                'reset-zoom': [],
                 home: ['Home'],
                 end: ['End'],
                 'previous-word': ['Ctrl-Left'],

@@ -50,6 +50,38 @@ export class WindowSettingsTabComponent extends BaseComponent {
         this.isFluentVibrancySupported = isWindowsBuild(WIN_BUILD_FLUENT_BG_SUPPORTED)
     }
 
+    get uiScalePercent (): number {
+        const value = Number(this.config.store.appearance.uiScale ?? 1) || 1
+        return Math.round(value * 100)
+    }
+
+    get profileTreeFontSizeLabel (): string {
+        const value = Number(this.config.store.appearance.profileTreeFontSize ?? 1) || 1
+        return `${value.toFixed(2)} rem`
+    }
+
+    resetUiScale () {
+        this.config.store.appearance.uiScale = 1
+        this.config.save()
+    }
+
+    resetProfileTreeFontSize () {
+        this.config.store.appearance.profileTreeFontSize = 1
+        this.config.save()
+    }
+
+    saveUiScale () {
+        const raw = Number(this.config.store.appearance.uiScale ?? 1) || 1
+        this.config.store.appearance.uiScale = Math.round(Math.min(1.5, Math.max(0.8, raw)) * 100) / 100
+        this.saveConfiguration()
+    }
+
+    saveProfileTreeFontSize () {
+        const raw = Number(this.config.store.appearance.profileTreeFontSize ?? 1) || 1
+        this.config.store.appearance.profileTreeFontSize = Math.round(Math.min(1.5, Math.max(0.85, raw)) * 100) / 100
+        this.saveConfiguration()
+    }
+
     @debounce(500)
     saveConfiguration (requireRestart?: boolean) {
         this.config.save()

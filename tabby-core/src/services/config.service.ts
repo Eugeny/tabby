@@ -463,6 +463,22 @@ export class ConfigService {
             }
             config.version = 8
         }
+        if (config.version < 9) {
+            if (config.hotkeys) {
+                const legacyDefaults: Record<string, string[]> = {
+                    'zoom-in': ['Ctrl-=', 'Ctrl-Shift-=', '⌘-=', '⌘-Shift-='],
+                    'zoom-out': ['Ctrl--', 'Ctrl-Shift--', '⌘--', '⌘-Shift--'],
+                    'reset-zoom': ['Ctrl-0', '⌘-0'],
+                }
+                for (const [id, legacyKeys] of Object.entries(legacyDefaults)) {
+                    const current = config.hotkeys[id]
+                    if (Array.isArray(current) && current.length > 0 && current.every(k => legacyKeys.includes(k))) {
+                        config.hotkeys[id] = []
+                    }
+                }
+            }
+            config.version = 9
+        }
     }
 
     private async maybeDecryptConfig (store) {

@@ -266,6 +266,10 @@ export abstract class PlatformService {
         return 'dark'
     }
 
+    setZoomFactor (factor: number): void {
+        // Optional per-platform UI scaling (e.g. Electron webFrame)
+    }
+
     abstract getOSRelease (): string
     abstract getAppVersion (): string
     abstract openExternal (url: string): Promise<void>

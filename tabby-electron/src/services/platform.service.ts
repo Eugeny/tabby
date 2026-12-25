@@ -372,6 +372,10 @@ export class ElectronPlatformService extends PlatformService {
             return 'light'
         }
     }
+
+    setZoomFactor (factor: number): void {
+        this.electron.webFrame.setZoomFactor(factor)
+    }
 }
 
 class ElectronFileUpload extends FileUpload {
