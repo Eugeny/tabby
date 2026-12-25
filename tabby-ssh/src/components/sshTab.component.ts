@@ -246,6 +246,21 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         }
     }
 
+    get metricsPlatformIcon (): string {
+        switch (this.systemMetrics?.platform) {
+            case 'linux':
+                return 'fab fa-linux'
+            case 'windows':
+                return 'fab fa-windows'
+            case 'macos':
+                return 'fab fa-apple'
+            case 'freebsd':
+                return 'fab fa-freebsd'
+            default:
+                return 'fas fa-server'
+        }
+    }
+
     formatUptime (seconds: number): string {
         const days = Math.floor(seconds / 86400)
         const hours = Math.floor((seconds % 86400) / 3600)

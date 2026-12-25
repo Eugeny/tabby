@@ -20,7 +20,7 @@ import { supportedAlgorithms } from '../algorithms'
 import { requestShellPTY, SSHShellChannelOptions } from './shellChannel'
 import * as russh from 'russh'
 import { selectNextAuthMethod, updateAuthPlanAfterFailure } from './authMethodSelection'
-import { buildLinuxMetricsCommand, buildWindowsMetricsCommand, parseSystemMetricsOutput, SystemMetrics } from '../services/systemMetrics'
+import { buildFreeBSDMetricsCommand, buildLinuxMetricsCommand, buildMacOSMetricsCommand, buildWindowsMetricsCommand, parseSystemMetricsOutput, SystemMetrics } from '../services/systemMetrics'
 import { bridgeSocketToChannel } from './socketChannel'
 
 const WINDOWS_OPENSSH_AGENT_PIPE = '\\\\.\\pipe\\openssh-ssh-agent'
@@ -294,14 +294,15 @@ export class SSHSession {
     }
 
     private async fetchSystemMetrics (): Promise<SystemMetrics> {
-        const candidates = this.metricsPlatform === 'linux'
-            ? [{ platform: 'linux' as const, command: buildLinuxMetricsCommand() }]
-            : this.metricsPlatform === 'windows'
-                ? [{ platform: 'windows' as const, command: buildWindowsMetricsCommand() }]
-                : [
-                    { platform: 'linux' as const, command: buildLinuxMetricsCommand() },
-                    { platform: 'windows' as const, command: buildWindowsMetricsCommand() },
-                ]
+        const allCandidates: { platform: SystemMetrics['platform'], command: string }[] = [
+            { platform: 'linux', command: buildLinuxMetricsCommand() },
+            { platform: 'macos', command: buildMacOSMetricsCommand() },
+            { platform: 'freebsd', command: buildFreeBSDMetricsCommand() },
+            { platform: 'windows', command: buildWindowsMetricsCommand() },
+        ]
+        const candidates = this.metricsPlatform
+            ? allCandidates.filter(candidate => candidate.platform === this.metricsPlatform)
+            : allCandidates
         let lastError: unknown = null
 
         for (const candidate of candidates) {

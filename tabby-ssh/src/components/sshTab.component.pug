@@ -58,7 +58,7 @@ keyboard-interactive-auth-panel.bg-dark(
 
 .host-metrics-bar(*ngIf='profile.options.showSystemMetrics && session?.open')
     .metrics-host
-        i.fas.fa-server
+        i([ngClass]='metricsPlatformIcon', [title]='systemMetrics?.platform || ""')
         span {{profile.options.host}}
         i.fas.fa-triangle-exclamation.metrics-stale-icon(*ngIf='metricsStale', [title]='metricsError')
     .metrics-loading(*ngIf='!systemMetrics && !metricsUnavailable')
