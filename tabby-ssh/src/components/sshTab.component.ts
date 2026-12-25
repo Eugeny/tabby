@@ -11,7 +11,7 @@ import { SSHPortForwardingModalComponent } from './sshPortForwardingModal.compon
 import { SSHProfile } from '../api'
 import { SSHShellSession } from '../session/shell'
 import { SSHMultiplexerService } from '../services/sshMultiplexer.service'
-import { SystemMetrics } from '../services/systemMetrics'
+import { getMetricsPollIntervalMs, SystemMetrics } from '../services/systemMetrics'
 
 /** @hidden */
 @Component({
@@ -35,7 +35,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     metricsUnavailable = false
     metricsStale = false
     metricsError: string|null = null
-    private metricsTimer: ReturnType<typeof setInterval>|null = null
+    private metricsTimer: ReturnType<typeof setTimeout>|null = null
     private metricsPollInFlight = false
 
     constructor (
@@ -205,7 +205,8 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
     private startSystemMetricsPolling (): void {
         if (this.metricsTimer) {
-            clearInterval(this.metricsTimer)
+            clearTimeout(this.metricsTimer)
+            this.metricsTimer = null
         }
         this.systemMetrics = null
         this.metricsUnavailable = false
@@ -215,11 +216,28 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             return
         }
         void this.refreshSystemMetrics()
-        this.metricsTimer = setInterval(() => {
+        this.scheduleNextMetricsPoll()
+    }
+
+    private scheduleNextMetricsPoll (): void {
+        if (this.metricsTimer) {
+            clearTimeout(this.metricsTimer)
+            this.metricsTimer = null
+        }
+        if (!this.profile.options.showSystemMetrics || !this.sshSession?.open) {
+            return
+        }
+        const delayMs = getMetricsPollIntervalMs(this.systemMetrics?.platform ?? null)
+        this.metricsTimer = setTimeout(() => {
+            this.metricsTimer = null
+            if (!this.profile.options.showSystemMetrics || !this.sshSession?.open) {
+                return
+            }
             if (this.hasFocus) {
                 void this.refreshSystemMetrics()
             }
-        }, 10_000)
+            this.scheduleNextMetricsPoll()
+        }, delayMs)
     }
 
     private async refreshSystemMetrics (): Promise<void> {
@@ -243,6 +261,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             this.metricsError = error instanceof Error ? error.message : String(error)
         } finally {
             this.metricsPollInFlight = false
+            this.scheduleNextMetricsPoll()
         }
     }
 
@@ -337,7 +356,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
     ngOnDestroy (): void {
         if (this.metricsTimer) {
-            clearInterval(this.metricsTimer)
+            clearTimeout(this.metricsTimer)
             this.metricsTimer = null
         }
         super.ngOnDestroy()

@@ -8,6 +8,17 @@ export interface SystemMetrics {
 
 const SUPPORTED_PLATFORMS = new Set<SystemMetrics['platform']>(['linux', 'openwrt', 'macos', 'freebsd', 'esxi', 'windows', 'mikrotik'])
 
+export function getMetricsPollIntervalMs (platform: SystemMetrics['platform']|null): number {
+    switch (platform) {
+        case 'windows':
+            return 30_000
+        case 'esxi':
+            return 20_000
+        default:
+            return 10_000
+    }
+}
+
 export function parseRouterOSUptime (value: string): number|null {
     const match = /^(?:(\d+)w)?(?:(\d+)d)?(?:(\d+):(\d+):(\d+))?$/.exec(value.trim())
     if (!match || (!match[1] && !match[2] && !match[3])) {

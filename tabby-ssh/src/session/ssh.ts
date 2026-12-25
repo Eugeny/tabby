@@ -28,6 +28,7 @@ import {
     buildMikroTikMetricsCommand,
     buildOpenWrtMetricsCommand,
     buildWindowsMetricsCommand,
+    getMetricsPollIntervalMs,
     parseSystemMetricsOutput,
     SystemMetrics,
 } from '../services/systemMetrics'
@@ -286,7 +287,8 @@ export class SSHSession {
 
     async getSystemMetrics (): Promise<SystemMetrics> {
         const now = Date.now()
-        if (this.lastSystemMetrics && now - this.lastSystemMetrics.sampledAt < 8000) {
+        const cacheTtlMs = Math.max(2000, getMetricsPollIntervalMs(this.metricsPlatform) - 2000)
+        if (this.lastSystemMetrics && now - this.lastSystemMetrics.sampledAt < cacheTtlMs) {
             return this.lastSystemMetrics.value
         }
         if (this.systemMetricsRequest) {

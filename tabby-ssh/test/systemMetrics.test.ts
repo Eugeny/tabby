@@ -8,6 +8,7 @@ import {
     buildMikroTikMetricsCommand,
     buildOpenWrtMetricsCommand,
     buildWindowsMetricsCommand,
+    getMetricsPollIntervalMs,
     parseRouterOSUptime,
     parseSystemMetricsOutput,
 } from '../src/services/systemMetrics.ts'
@@ -114,5 +115,16 @@ describe('SSH host system metrics', () => {
         assert.match(esxi, /vim-cmd hostsvc\/hostsummary/)
         assert.match(mikrotik, /^:local r \[\/system resource get\];/)
         assert.match(windows, /^powershell\.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand [A-Za-z0-9+/=]+$/)
+    })
+
+    it('returns platform-appropriate polling intervals', () => {
+        assert.equal(getMetricsPollIntervalMs('windows'), 30_000)
+        assert.equal(getMetricsPollIntervalMs('esxi'), 20_000)
+        assert.equal(getMetricsPollIntervalMs('linux'), 10_000)
+        assert.equal(getMetricsPollIntervalMs('openwrt'), 10_000)
+        assert.equal(getMetricsPollIntervalMs('macos'), 10_000)
+        assert.equal(getMetricsPollIntervalMs('freebsd'), 10_000)
+        assert.equal(getMetricsPollIntervalMs('mikrotik'), 10_000)
+        assert.equal(getMetricsPollIntervalMs(null), 10_000)
     })
 })
