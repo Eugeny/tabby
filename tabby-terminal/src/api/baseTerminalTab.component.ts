@@ -557,6 +557,15 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         })
     }
 
+    closeSearch (): void {
+        const input = this.element.nativeElement.querySelector('.search-input')
+        if (input instanceof HTMLElement) {
+            input.blur()
+        }
+        this.showSearchPanel = false
+        this.frontend?.cancelSearch()
+    }
+
     async copyCurrentPath (): Promise<void> {
         let cwd: string|null = null
         if (this.session?.supportsWorkingDirectory()) {

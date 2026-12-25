@@ -6,7 +6,7 @@ search-panel(
     @toolbarSlide,
     [@.disabled]='!config.store.accessibility.animations',
     [frontend]='frontend',
-    (close)='showSearchPanel = false; frontend.cancelSearch()'
+    (close)='closeSearch()'
 )
 
 button.btn.btn-sm.btn-link.toolbar-pin-button(
