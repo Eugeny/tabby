@@ -106,6 +106,13 @@ function mergeRegistryEnv (target: Record<string, string>, source: Record<string
  * mimicking the behavior of Windows Terminal's environment refresh.
  */
 function buildWindowsEnvironment (): Record<string, string> {
+    // The native registry addon can be absent in portable/cross-compiled builds.
+    // In that case retain the environment inherited by Electron instead of
+    // rejecting every local shell session (including WSL) during startup.
+    if (!wnr?.HK?.LM || !wnr?.HK?.CU || typeof wnr.getRegistryKey !== 'function') {
+        return normalizeEnv(process.env)
+    }
+
     const merged: Record<string, string> = {}
 
     // System env vars as base, then user and volatile overrides (Path/PATHEXT appended)
