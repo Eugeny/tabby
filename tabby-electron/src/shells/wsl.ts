@@ -60,7 +60,9 @@ export class WSLShellProvider extends ShellProvider {
         const wslPath = `${process.env.windir}\\system32\\wsl.exe`
 
         const lxssPath = 'Software\\Microsoft\\Windows\\CurrentVersion\\Lxss'
-        const lxss = wnr.getRegistryKey(wnr.HK.CU, lxssPath)
+        const lxss = typeof wnr !== 'undefined' && wnr?.HK?.CU && typeof wnr.getRegistryKey === 'function'
+            ? wnr.getRegistryKey(wnr.HK.CU, lxssPath)
+            : undefined
         const shells: Shell[] = []
 
         // WSL only honors `--cd` for Linux-style paths (e.g. `~`) starting with this build.

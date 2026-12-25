@@ -26,9 +26,10 @@ export class PowerShellCoreShellProvider extends WindowsBaseShellProvider {
             return []
         }
 
+        const hasRegistry = typeof wnr !== 'undefined' && !!wnr?.HK?.LM && !!wnr?.HK?.CU && typeof wnr.getRegistryValue === 'function'
         const pwshPath =
-            wnr?.getRegistryValue(wnr.HK.LM, 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\pwsh.exe', '') ||
-            wnr?.getRegistryValue(wnr.HK.CU, 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\pwsh.exe', '') ||
+            (hasRegistry && (wnr.getRegistryValue(wnr.HK.LM, 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\pwsh.exe', '') ||
+                wnr.getRegistryValue(wnr.HK.CU, 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\pwsh.exe', ''))) ||
             await this.findExecutable([
                 `${process.env.USERPROFILE}\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe`,
                 `${process.env.ProgramFiles}\\PowerShell\\7\\pwsh.exe`,

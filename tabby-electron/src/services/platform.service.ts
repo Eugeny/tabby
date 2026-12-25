@@ -18,6 +18,11 @@ const fontManager = require('fontmanager-redux') // eslint-disable-line
 try {
     // eslint-disable-next-line no-var
     var windowsProcessTreeNative = require('@tabby-gang/windows-process-tree/build/Release/windows_process_tree.node')
+} catch { }
+
+try {
+    // Keep registry access available even when the optional process-tree addon
+    // is not installed for the current build target.
     // eslint-disable-next-line no-var
     var wnr = require('windows-native-registry')
 } catch { }
@@ -94,6 +99,9 @@ export class ElectronPlatformService extends PlatformService {
 
     async isProcessRunning (name: string): Promise<boolean> {
         if (this.hostApp.platform === Platform.Windows) {
+            if (!windowsProcessTreeNative) {
+                return false
+            }
             return new Promise<boolean>(resolve => {
                 windowsProcessTreeNative.getProcessList(list => { // eslint-disable-line block-scoped-var
                     resolve(list.some(x => x.name === name))
@@ -105,6 +113,12 @@ export class ElectronPlatformService extends PlatformService {
     }
 
     getWinSCPPath (): string|null {
+        // Registry access is provided by an optional native module. Keep the
+        // SSH plugin usable when that module is unavailable (for example in a
+        // cross-compiled or portable build without its native binary).
+        if (typeof wnr === 'undefined' || !wnr?.HK?.CR || typeof wnr.getRegistryKey !== 'function') {
+            return null
+        }
         const key = wnr.getRegistryKey(wnr.HK.CR, 'WinSCP.Url\\DefaultIcon')
         if (key?.['']) {
             let detectedPath = key[''].value?.split(',')[0]

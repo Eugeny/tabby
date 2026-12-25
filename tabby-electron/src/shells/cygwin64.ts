@@ -24,6 +24,10 @@ export class Cygwin64ShellProvider extends ShellProvider {
             return []
         }
 
+        if (typeof wnr === 'undefined' || !wnr?.HK?.LM || typeof wnr.getRegistryValue !== 'function') {
+            return []
+        }
+
         const cygwinPath = wnr.getRegistryValue(wnr.HK.LM, 'Software\\Cygwin\\setup', 'rootdir')
 
         if (!cygwinPath) {
