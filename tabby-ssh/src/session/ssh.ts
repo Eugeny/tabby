@@ -20,7 +20,17 @@ import { supportedAlgorithms } from '../algorithms'
 import { requestShellPTY, SSHShellChannelOptions } from './shellChannel'
 import * as russh from 'russh'
 import { selectNextAuthMethod, updateAuthPlanAfterFailure } from './authMethodSelection'
-import { buildFreeBSDMetricsCommand, buildLinuxMetricsCommand, buildMacOSMetricsCommand, buildWindowsMetricsCommand, parseSystemMetricsOutput, SystemMetrics } from '../services/systemMetrics'
+import {
+    buildESXiMetricsCommand,
+    buildFreeBSDMetricsCommand,
+    buildLinuxMetricsCommand,
+    buildMacOSMetricsCommand,
+    buildMikroTikMetricsCommand,
+    buildOpenWrtMetricsCommand,
+    buildWindowsMetricsCommand,
+    parseSystemMetricsOutput,
+    SystemMetrics,
+} from '../services/systemMetrics'
 import { bridgeSocketToChannel } from './socketChannel'
 
 const WINDOWS_OPENSSH_AGENT_PIPE = '\\\\.\\pipe\\openssh-ssh-agent'
@@ -296,9 +306,12 @@ export class SSHSession {
     private async fetchSystemMetrics (): Promise<SystemMetrics> {
         const allCandidates: { platform: SystemMetrics['platform'], command: string }[] = [
             { platform: 'linux', command: buildLinuxMetricsCommand() },
+            { platform: 'openwrt', command: buildOpenWrtMetricsCommand() },
             { platform: 'macos', command: buildMacOSMetricsCommand() },
             { platform: 'freebsd', command: buildFreeBSDMetricsCommand() },
+            { platform: 'esxi', command: buildESXiMetricsCommand() },
             { platform: 'windows', command: buildWindowsMetricsCommand() },
+            { platform: 'mikrotik', command: buildMikroTikMetricsCommand() },
         ]
         const candidates = this.metricsPlatform
             ? allCandidates.filter(candidate => candidate.platform === this.metricsPlatform)

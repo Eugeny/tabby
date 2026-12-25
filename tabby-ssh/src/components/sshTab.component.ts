@@ -256,6 +256,12 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                 return 'fab fa-apple'
             case 'freebsd':
                 return 'fab fa-freebsd'
+            case 'esxi':
+                return 'fas fa-layer-group'
+            case 'openwrt':
+                return 'fas fa-wifi'
+            case 'mikrotik':
+                return 'fas fa-network-wired'
             default:
                 return 'fas fa-server'
         }
