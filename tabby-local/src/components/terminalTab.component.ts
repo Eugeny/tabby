@@ -5,6 +5,30 @@ import { BaseTerminalTabComponent } from 'tabby-terminal'
 import { LocalProfile, SessionOptions, UACService } from '../api'
 import { Session } from '../session'
 
+const RECOVERY_CWD_TIMEOUT_MS = 500
+
+async function getRecoveryCWD (session: Session|null): Promise<string|null> {
+    if (!session) {
+        return null
+    }
+
+    let onTimeout = (): void => undefined
+    const timedOut = new Promise<string|null>(resolve => {
+        onTimeout = () => resolve(null)
+    })
+    const timeout = setTimeout(() => onTimeout(), RECOVERY_CWD_TIMEOUT_MS)
+    try {
+        return await Promise.race([
+            session.getWorkingDirectory(),
+            timedOut,
+        ])
+    } catch {
+        return null
+    } finally {
+        clearTimeout(timeout)
+    }
+}
+
 /** @hidden */
 @Component({
     selector: 'terminalTab',
@@ -76,7 +100,9 @@ export class TerminalTabComponent extends BaseTerminalTabComponent<LocalProfile>
     }
 
     async getRecoveryToken (options?: GetRecoveryTokenOptions): Promise<any> {
-        const cwd = this.session ? await this.session.getWorkingDirectory() : null
+        // Closing a tab or window must not wait indefinitely for the native PTY
+        // working-directory lookup (which can stall for local shells and WSL).
+        const cwd = await getRecoveryCWD(this.session)
         return {
             type: 'app:local-tab',
             profile: {
