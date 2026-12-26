@@ -38,7 +38,6 @@ export async function cancelRemotePortForwards (
     )
     const timeout = new Promise<void>(resolve => {
         timeoutHandle = setTimeout(resolve, timeoutMs)
-        timeoutHandle.unref()
     })
 
     try {

@@ -52,11 +52,20 @@ describe('cancelRemotePortForwards', () => {
         assert.deepEqual(errors, [[47890, 'RequestDenied']])
     })
 
-    it('stops waiting when cancellation exceeds the timeout', async () => {
+    it('stops waiting when cancellation exceeds the timeout', async t => {
+        let settled = false
+        let release = (): void => {
+            settled = true
+        }
+        t.after(() => release())
+
         const ssh = {
             stopForwardingTCPPort (): Promise<void> {
-                return new Promise(() => {
-                    // intentionally never resolves to simulate a dead transport
+                return new Promise<void>(resolve => {
+                    release = () => {
+                        settled = true
+                        resolve()
+                    }
                 })
             },
         }
@@ -69,6 +78,7 @@ describe('cancelRemotePortForwards', () => {
         )
 
         assert.equal(cancelled.length, 1)
+        assert.equal(settled, false)
         assert.ok(Date.now() - started < 500)
     })
 })
