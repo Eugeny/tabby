@@ -156,6 +156,7 @@ export class SSHSession {
             for (const port of this.forwardedPorts) {
                 port.stopLocalListener()
             }
+            this.forwardedPorts = []
         })
     }
 
@@ -888,6 +889,10 @@ export class SSHSession {
         this.willDestroy.next()
         this.willDestroy.complete()
         this.serviceMessage.complete()
+        for (const port of this.forwardedPorts) {
+            port.stopLocalListener()
+        }
+        this.forwardedPorts = []
         // `ssh` is only assigned once start() has connected
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         if (!this.previouslyDisconnected && this.ssh) {

@@ -50,7 +50,11 @@ export class ForwardedPort implements ForwardedPortConfig {
     }
 
     stopLocalListener (): void {
-        this.listener?.close()
+        const listener = this.listener
+        if (listener) {
+            listener.close()
+            this.listener = null
+        }
     }
 
     toString (): string {
