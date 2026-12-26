@@ -546,14 +546,12 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     showSearch (): void {
         this.showSearchPanel = true
         setImmediate(() => {
-            const input = this.element.nativeElement.querySelector('.search-input')
             const selectedText = (this.frontend?.getSelection() ?? '').trim()
-            if (input && selectedText.length) {
-                input.value = selectedText
+            if (selectedText.length && this.searchPanel) {
+                this.searchPanel.query = selectedText
             }
 
-            input?.focus()
-            input?.select()
+            this.searchPanel?.findNext()
         })
     }
 
