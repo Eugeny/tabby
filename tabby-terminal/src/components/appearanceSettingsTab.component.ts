@@ -44,13 +44,16 @@ export class AppearanceSettingsTabComponent {
         }
     }
 
-    fixFontSize () {
-        this.config.store.terminal.fontSize = Math.min(
-            50,
-            Math.max(
-                5,
-                this.config.store.terminal.fontSize,
-            ),
-        )
+    setFontSize (value: number|null) {
+        // Ignore incomplete input, e.g. the "1" while typing "16" - it's fixed up once editing is finished
+        if (value === this.config.store.terminal.fontSize || value !== this.fixFontSize(value)) {
+            return
+        }
+        this.config.store.terminal.fontSize = value
+        this.config.save()
+    }
+
+    fixFontSize (value: number|null): number {
+        return Math.min(50, Math.max(5, value ?? this.config.store.terminal.fontSize))
     }
 }
