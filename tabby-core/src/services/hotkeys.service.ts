@@ -288,7 +288,9 @@ export class HotkeysService {
                     lastIndex += nextOffset
                 }
 
-                if (partial ? lastIndex > 0 : matched) {
+                // A complete match also consumes the key when the frontend asks for
+                // partial matches. The first keystroke matches at index zero.
+                if (matched || (partial && lastIndex > 0)) {
                     matches.push({
                         id,
                         sequence,
