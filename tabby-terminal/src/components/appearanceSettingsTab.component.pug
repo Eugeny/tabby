@@ -13,8 +13,10 @@ h3.mb-3(translate) Appearance
         input.form-control.font-size-input(
             type='number',
             max='48',
-            [(ngModel)]='config.store.terminal.fontSize',
-            (ngModelChange)='fixFontSize(); config.save()',
+            #fontSizeInput='ngModel',
+            [ngModel]='config.store.terminal.fontSize',
+            (ngModelChange)='setFontSize($event)',
+            (change)='fontSizeInput.control.setValue(fixFontSize(fontSizeInput.value))',
         )
 
 .row
