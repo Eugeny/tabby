@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
+import deepClone from 'clone-deep'
 import deepEqual from 'deep-equal'
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 
@@ -28,6 +29,8 @@ export class ColorSchemeSettingsForModeComponent {
     currentStockScheme: TerminalColorScheme|null = null
     currentCustomScheme: TerminalColorScheme|null = null
 
+    private originalScheme: TerminalColorScheme|null = null
+
     @HostBinding('class.content-box') true
 
     constructor (
@@ -54,7 +57,7 @@ export class ColorSchemeSettingsForModeComponent {
     selectScheme (scheme: TerminalColorScheme) {
         this.config.store.terminal[this.configKey] = { ...scheme }
         this.config.save()
-        this.cancelEditing()
+        this.stopEditing()
         this.update()
     }
 
@@ -66,6 +69,9 @@ export class ColorSchemeSettingsForModeComponent {
     }
 
     editScheme () {
+        this.originalScheme = this.config.store.terminal[this.configKey]
+        // The scheme (or its `colors`) can be shared with an entry in the scheme list, so edit a copy
+        this.config.store.terminal[this.configKey] = deepClone(this.originalScheme)
         this.editing = true
     }
 
@@ -74,11 +80,20 @@ export class ColorSchemeSettingsForModeComponent {
         this.customColorSchemes.push(this.config.store.terminal[this.configKey])
         this.config.store.terminal.customColorSchemes = this.customColorSchemes
         this.config.save()
-        this.cancelEditing()
+        this.stopEditing()
         this.update()
     }
 
     cancelEditing () {
+        if (!deepEqual(this.config.store.terminal[this.configKey], this.originalScheme)) {
+            this.config.store.terminal[this.configKey] = this.originalScheme
+            this.config.save()
+        }
+        this.stopEditing()
+    }
+
+    private stopEditing () {
+        this.originalScheme = null
         this.editing = false
     }
 
