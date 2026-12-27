@@ -550,6 +550,8 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
             const selectedText = (this.frontend?.getSelection() ?? '').trim()
             if (input && selectedText.length) {
                 input.value = selectedText
+                // Notify ngModel, otherwise the search query stays empty
+                input.dispatchEvent(new Event('input'))
             }
 
             input?.focus()
