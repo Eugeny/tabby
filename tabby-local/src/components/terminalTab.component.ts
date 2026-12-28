@@ -77,6 +77,8 @@ export class TerminalTabComponent extends BaseTerminalTabComponent<LocalProfile>
 
     async getRecoveryToken (options?: GetRecoveryTokenOptions): Promise<any> {
         const cwd = this.session ? await this.session.getWorkingDirectory() : null
+        // A restored tab only reattaches to its PTY once it has been shown
+        const ptyID = this.frontendIsReady ? this.session?.getID() : this.profile.options.restoreFromPTYID
         return {
             type: 'app:local-tab',
             profile: {
@@ -84,10 +86,10 @@ export class TerminalTabComponent extends BaseTerminalTabComponent<LocalProfile>
                 options: {
                     ...this.profile.options,
                     cwd: cwd ?? this.profile.options.cwd,
-                    restoreFromPTYID: options?.includeState && this.session?.getID(),
+                    restoreFromPTYID: options?.includeState && ptyID,
                 },
             },
-            savedState: options?.includeState && this.frontend?.saveState(),
+            savedState: options?.includeState && this.getStateForRecovery(),
         }
     }
 
