@@ -909,6 +909,9 @@ export class XTermFrontend extends Frontend {
         if (this.rendererRecoveryAttempts < MAX_WEBGL_RECOVERY_ATTEMPTS) {
             this.rendererRecoveryAttempts++
             this.attachWebGLAddon()
+        // Ensure the cell background color is preserved after WebGL recovery.
+        // Without this, texture-healed ligature glyphs lose their background color.
+        this.ensureBackgroundColorPreserved()
         }
         // Once the retry budget is exhausted xterm falls back to its DOM renderer.
         this.redraw()
