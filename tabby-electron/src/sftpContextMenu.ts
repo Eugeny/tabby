@@ -70,8 +70,7 @@ export class EditSFTPContextMenu extends CommandProvider {
                 if (!upload.length) {
                     return
                 }
-                await sftp.upload(item.fullPath, upload[0])
-                await sftp.chmod(item.fullPath, item.mode)
+                await sftp.update(item.fullPath, item.mode, upload[0])
             })).subscribe()
             watcher.on('close', () => events.complete())
             sftp.closed$.subscribe(() => watcher.close())
