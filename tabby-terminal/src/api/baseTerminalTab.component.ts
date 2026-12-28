@@ -426,6 +426,17 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         })
     }
 
+    /**
+     * Terminal contents to store in the recovery token.
+     *
+     * A restored tab only gets its contents written into the frontend once it
+     * has been shown for the first time. Until then the frontend is empty, and
+     * the state that the tab has been restored with must be kept as is.
+     */
+    protected getStateForRecovery (): any {
+        return this.frontendIsReady ? this.frontend?.saveState() : this.savedState
+    }
+
     async buildContextMenu (): Promise<MenuItemOptions[]> {
         return this.commands.buildContextMenu([{ tab: this }], CommandLocation.TabBodyMenu)
     }
