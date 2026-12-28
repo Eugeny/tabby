@@ -5,10 +5,12 @@ import * as crypto from 'crypto'
 import { Injector } from '@angular/core'
 import { FileDownload, FileUpload, Logger, LogService } from 'tabby-core'
 import * as russh from 'russh'
-import { publishUpload } from './sftpPublish'
+import { OverwriteTarget, overwriteWithUpload, publishUpload } from './sftpPublish'
 
 // SSH_FXF_EXCL in SFTP v3. russh accepts this flag but does not export it.
 const OPEN_EXCLUSIVE = 0x20
+
+type PublishStep = (tempPath: string, backupPath: string) => Promise<void>
 
 export interface SFTPFile {
     name: string
@@ -117,10 +119,39 @@ export class SFTPSession {
     }
 
     async upload (path: string, transfer: FileUpload): Promise<void> {
+        await this.queueUpload(path, transfer, (tempPath, backupPath) => this.publish(tempPath, path, backupPath))
+    }
+
+    /**
+     * Uploads new contents for an existing file. Unlike `upload`, this writes into
+     * the file instead of replacing it, so links to it keep working.
+     * `mode` is only used if the file can't be written to and is replaced after all.
+     */
+    async update (path: string, mode: number, transfer: FileUpload): Promise<void> {
+        await this.queueUpload(path, transfer, async (tempPath, backupPath) => {
+            const target: OverwriteTarget = {
+                stat: p => this.stat(p),
+                readlink: p => this.readlink(p),
+                unlink: p => this.unlink(p),
+                openToRead: p => this.open(p, russh.OPEN_READ),
+                openToOverwrite: p => this.open(p, russh.OPEN_WRITE | russh.OPEN_CREATE | russh.OPEN_TRUNCATE),
+            }
+            if (!await overwriteWithUpload(target, tempPath, path, (...args) => this.logger.warn(...args))) {
+                await this.chmod(tempPath, mode)
+                await this.publish(tempPath, path, backupPath)
+            }
+        })
+    }
+
+    private async publish (tempPath: string, path: string, backupPath: string): Promise<void> {
+        await publishUpload(this, tempPath, path, backupPath, (...args) => this.logger.warn(...args))
+    }
+
+    private async queueUpload (path: string, transfer: FileUpload, publish: PublishStep): Promise<void> {
         // Uploads to the same path run one after another, so that the last one started wins
         const key = posixPath.normalize(path)
         const previous = this.uploads.get(key) ?? Promise.resolve()
-        const current = previous.catch(() => null).then(() => this.uploadNow(path, transfer))
+        const current = previous.catch(() => null).then(() => this.uploadNow(path, transfer, publish))
         this.uploads.set(key, current)
         try {
             await current
@@ -131,7 +162,7 @@ export class SFTPSession {
         }
     }
 
-    private async uploadNow (path: string, transfer: FileUpload): Promise<void> {
+    private async uploadNow (path: string, transfer: FileUpload, publish: PublishStep): Promise<void> {
         this.logger.info('Uploading into', path)
         const directory = posixPath.dirname(path)
         const suffix = crypto.randomBytes(16).toString('hex')
@@ -156,7 +187,7 @@ export class SFTPSession {
                 throw new Error('Upload cancelled')
             }
             publishing = true
-            await publishUpload(this, tempPath, path, backupPath, (...args) => this.logger.warn(...args))
+            await publish(tempPath, backupPath)
             transfer.close()
         } catch (e) {
             if (handle && !publishing) {
