@@ -227,13 +227,11 @@ export class ConfigService {
 
     async load (): Promise<void> {
         const content = await this.platform.loadConfig()
-        if (content) {
-            this._store = yaml.load(content)
-        } else {
-            this._store = { version: LATEST_VERSION }
-        }
-        this._store = await this.maybeDecryptConfig(this._store)
-        this.migrate(this._store)
+        // Decrypting takes a while and may ask for the passphrase. Until it's done, save()
+        // must still see the previous config: the encrypted one has no settings in it.
+        const store = await this.maybeDecryptConfig(content ? yaml.load(content) : { version: LATEST_VERSION })
+        this.migrate(store)
+        this._store = store
         this.store = new ConfigProxy(this._store, this.defaults)
         this.vault.setStore(this.store.vault)
     }
