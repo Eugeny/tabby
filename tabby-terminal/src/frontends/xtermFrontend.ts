@@ -917,6 +917,16 @@ export class XTermFrontend extends Frontend {
         this.redraw()
     }
 
+    private ensureBackgroundColorPreserved (): void {
+        // Re-apply the configured theme so the WebGL renderer re-learns the
+        // cell background color after a context recovery. Without this,
+        // texture-healed ligature glyphs can be drawn with a transparent/
+        // stale background and lose their cell background color.
+        if (this.configuredTheme && Object.keys(this.configuredTheme).length) {
+            this.xterm.options.theme = { ...this.configuredTheme }
+        }
+    }
+
     private canRecoverRenderer (): boolean {
         return !!this.element && this.element.offsetParent !== null && document.hasFocus()
     }
