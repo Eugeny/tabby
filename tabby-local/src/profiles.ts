@@ -78,13 +78,15 @@ export class LocalProfilesService extends ProfileProvider<LocalProfile> {
         return shellLists.reduce((a, b) => a.concat(b), [])
     }
 
-    optionsFromShell (shell: Shell): SessionOptions {
+    optionsFromShell (shell: Shell): Partial<SessionOptions> {
+        const { env = {} } = shell
         return {
             ...this.configDefaults.options,
             command: shell.command,
             args: shell.args ?? [],
             homeDirArgs: shell.homeDirArgs ?? [],
-            env: shell.env,
+            // An empty object would override the environment inherited from profile defaults.
+            env: Object.keys(env).length ? env : undefined,
             cwd: shell.cwd ?? null,
             shellType: shell.shellType ?? null,
             fsBase: shell.fsBase ?? null,
