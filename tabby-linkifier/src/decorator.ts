@@ -13,7 +13,18 @@ function parseURL (uri: string): URL|null {
 }
 
 @Injectable()
+export class UrlClipboardService {
+    constructor(private platform: PlatformService) {}
+
+    async copyText (text: string): Promise<void> {
+        this.platform.setClipboard({ text })
+    }
+}
+
+@Injectable()
 export class LinkHighlighterDecorator extends TerminalDecorator {
+    private lastActivatedUri: string | null = null
+
     constructor (
         private config: ConfigService,
         private platform: PlatformService,
@@ -34,6 +45,7 @@ export class LinkHighlighterDecorator extends TerminalDecorator {
                 if (!this.willHandleEvent(event)) {
                     return
                 }
+                this.lastActivatedUri = uri
                 const url = parseURL(uri)
                 if (!url) {
                     return
@@ -77,6 +89,7 @@ export class LinkHighlighterDecorator extends TerminalDecorator {
                 if (!this.willHandleEvent(event)) {
                     return
                 }
+                this.lastActivatedUri = uri
                 openLink(uri)
             },
             {
@@ -87,8 +100,21 @@ export class LinkHighlighterDecorator extends TerminalDecorator {
         tab.frontend.xterm.loadAddon(addon)
     }
 
+    /**
+     * Copy the last activated URI to the clipboard
+     */
+    async copyLastActivatedUri (): Promise<void> {
+        if (this.lastActivatedUri) {
+            await this.copyText(this.lastActivatedUri)
+        }
+    }
+
     private willHandleEvent (event: MouseEvent) {
         const modifier = this.config.store.clickableLinks.modifier
         return !modifier || event[modifier]
+    }
+
+    private async copyText (text: string): Promise<void> {
+        this.platform.setClipboard({ text })
     }
 }
