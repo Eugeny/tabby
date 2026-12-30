@@ -17,7 +17,7 @@ export class UrlClipboardService {
     constructor(private platform: PlatformService) {}
 
     async copyText (text: string): Promise<void> {
-        await this.platform.setClipboard({ text })
+        this.platform.setClipboard({ text })
     }
 }
 
@@ -115,6 +115,6 @@ export class LinkHighlighterDecorator extends TerminalDecorator {
     }
 
     private async copyText (text: string): Promise<void> {
-        await this.platform.setClipboard({ text })
+        this.platform.setClipboard({ text })
     }
 }
