@@ -82,6 +82,10 @@ export function createParserConfig (cwd: string): ParserConfig {
                     },
                 },
             },
+            {
+                command: 'toggle',
+                description: 'show or hide the window, same as the global hotkey',
+            },
         ],
         options: {
             debug: {

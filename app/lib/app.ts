@@ -7,6 +7,7 @@ import * as path from 'path'
 import * as fs from 'fs'
 import { Subject, throttleTime } from 'rxjs'
 
+import { parseArgs } from './cli'
 import { saveConfig } from './config'
 import { Window, WindowOptions } from './window'
 import { pluginManager } from './pluginManager'
@@ -298,6 +299,10 @@ export class Application {
     }
 
     async handleSecondInstance (argv: string[], cwd: string): Promise<void> {
+        if (this.windows.length && parseArgs(argv, cwd)._[0] === 'toggle') {
+            this.globalHotkey$.next()
+            return
+        }
         if (!this.windows.length) {
             await this.newWindow()
         }

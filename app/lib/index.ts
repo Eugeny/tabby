@@ -118,7 +118,9 @@ app.on('ready', async () => {
 
         const window = await application.newWindow({ hidden: argv.hidden })
         await window.ready
-        window.passCliArguments(process.argv, process.cwd(), false)
+        if (argv._[0] !== 'toggle') {
+            window.passCliArguments(process.argv, process.cwd(), false)
+        }
         window.focus()
     } catch (err) {
         logMainError('Failed to open window', err)
