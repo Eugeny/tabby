@@ -1,5 +1,5 @@
 import { Injectable, InjectFlags, Injector } from '@angular/core'
-import { NewTabParameters, PartialProfile, TranslateService, QuickConnectProfileProvider } from 'tabby-core'
+import { NewTabParameters, PartialProfile, TranslateService, QuickConnectProfileProvider, isBareIPv6Address } from 'tabby-core'
 import { SSHProfileSettingsComponent } from './components/sshProfileSettings.component'
 import { SSHTabComponent } from './components/sshTab.component'
 import { PasswordStorageService } from './services/passwordStorage.service'
@@ -124,9 +124,9 @@ export class SSHProfilesService extends QuickConnectProfileProvider<SSHProfile> 
             user = parts.slice(0, parts.length - 1).join('@')
         }
         if (host.includes('[')) {
-            port = parseInt(host.split(']')[1].substring(1))
+            port = parseInt(host.split(']')[1].substring(1)) || port
             host = host.split(']')[0].substring(1)
-        } else if (host.includes(':')) {
+        } else if (host.includes(':') && !isBareIPv6Address(host)) {
             port = parseInt(host.split(/:/g)[1])
             host = host.split(':')[0]
         }
@@ -143,7 +143,7 @@ export class SSHProfilesService extends QuickConnectProfileProvider<SSHProfile> 
     }
 
     intoQuickConnectString (profile: SSHProfile): string|null {
-        let s = profile.options.host
+        let s = isBareIPv6Address(profile.options.host) ? `[${profile.options.host}]` : profile.options.host
         if (profile.options.user !== 'root') {
             s = `${profile.options.user}@${s}`
         }

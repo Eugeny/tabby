@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core'
-import { NewTabParameters, PartialProfile, TranslateService, QuickConnectProfileProvider } from 'tabby-core'
+import { NewTabParameters, PartialProfile, TranslateService, QuickConnectProfileProvider, isBareIPv6Address } from 'tabby-core'
 import { TelnetProfileSettingsComponent } from './components/telnetProfileSettings.component'
 import { TelnetTabComponent } from './components/telnetTab.component'
 import { TelnetProfile } from './session'
@@ -78,9 +78,9 @@ export class TelnetProfilesService extends QuickConnectProfileProvider<TelnetPro
         let host = query
         let port = 23
         if (host.includes('[')) {
-            port = parseInt(host.split(']')[1].substring(1))
+            port = parseInt(host.split(']')[1].substring(1)) || port
             host = host.split(']')[0].substring(1)
-        } else if (host.includes(':')) {
+        } else if (host.includes(':') && !isBareIPv6Address(host)) {
             port = parseInt(host.split(/:/g)[1])
             host = host.split(':')[0]
         }
@@ -98,7 +98,7 @@ export class TelnetProfilesService extends QuickConnectProfileProvider<TelnetPro
     }
 
     intoQuickConnectString (profile: TelnetProfile): string | null {
-        let s = profile.options.host
+        let s = isBareIPv6Address(profile.options.host) ? `[${profile.options.host}]` : profile.options.host
         if (profile.options.port !== 23) {
             s = `${s}:${profile.options.port}`
         }

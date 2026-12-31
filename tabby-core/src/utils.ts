@@ -31,6 +31,12 @@ export function getCSSFontFamily (config: any): string {
     return fonts.join(', ')
 }
 
+/** Tells an IPv6 address without brackets from `host` and `host:port` */
+export function isBareIPv6Address (host: string): boolean {
+    // Either shortened with `::` or written out in full
+    return /^([\da-f:]*::|([\da-f]{1,4}:){6})/i.test(host)
+}
+
 export function wrapPromise <T> (zone: NgZone, promise: Promise<T>): Promise<T> {
     return new Promise((resolve, reject) => {
         promise.then(result => {
