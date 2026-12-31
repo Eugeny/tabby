@@ -119,6 +119,7 @@ This README is also available in: <a  href="./README.md">:gb: English</a> · <a 
 * [sftp-tab](https://github.com/wljince007/tabby-sftp-tab) - SecureCRT와 유사하게 SSH 연결에 대한 SFTP 탭을 엽니다.
 * [web-auth-handler](https://github.com/Jazzmoon/tabby-web-auth-handler) - 앱 내 웹 인증 팝업 (주로 warpgate 브라우저 인증을 위해 구축)
 * [mcp-server](https://github.com/thuanpham582002/tabby-mcp-server) - Cursor 및 Windsurf와 같은 MCP 클라이언트를 통해 AI 어시스턴트와 원활하게 연결되는 Tabby용 강력한 모델 컨텍스트 프로토콜 서버 통합으로, 지능형 AI 기능으로 터미널 워크플로우를 향상시킵니다.
+* [mcp-jc](https://github.com/fortunatex-init/tabby-mcp-jc) - MCP를 통해 AI 어시스턴트를 열려 있는 SSH 세션에 연결합니다. Enter 키를 누르기 전에 Tabby에서 명령어를 검토할 수 있습니다. SFTP 파일 전송도 지원합니다.
 <a name="themes"></a>
 # 테마
 

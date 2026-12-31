@@ -130,6 +130,7 @@ Windows上では、`Tabby.exe`がある場所と同じ場所に`data`フォル�
 * [sftp-tab](https://github.com/wljince007/tabby-sftp-tab) - SecureCRTのようにSSH接続のSFTPタブを開く
 * [web-auth-handler](https://github.com/Jazzmoon/tabby-web-auth-handler) - アプリ内ウェブ認証ポップアップ（主にwarpgateのブラウザ認証用に構築）
 * [mcp-server](https://github.com/thuanpham582002/tabby-mcp-server) - TabbyのためのパワフルなModel Context Protocolサーバー統合機能で、CursorやWindsurfなどのMCPクライアントを通じてAIアシスタントとシームレスに接続し、インテリジェントなAI機能によってターミナルワークフローを強化します。
+* [mcp-jc](https://github.com/fortunatex-init/tabby-mcp-jc) - MCP 経由で AI アシスタントを既存の SSH セッションに接続できます。Enter キーを押す前に Tabby でコマンドを確認できます。SFTP によるファイル転送にも対応しています。
 <a name="themes"></a>
 
 # テーマ

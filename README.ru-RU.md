@@ -120,6 +120,7 @@
 * [sftp-tab](https://github.com/wljince007/tabby-sftp-tab) - открывает sftp вкладку для ssh соединения, похож на SecureCRT
 * [web-auth-handler](https://github.com/Jazzmoon/tabby-web-auth-handler) - Встроенные всплывающие окна веб-аутентификации (Основано в основном для аутентификации в браузере warpgate)
 * [mcp-server](https://github.com/thuanpham582002/tabby-mcp-server) - Мощная интеграция сервера протокола Model Context Protocol для Tabby, которая беспрепятственно соединяется с ИИ-ассистентами через MCP-клиенты, такие как Cursor и Windsurf, улучшая рабочий процесс в терминале с помощью интеллектуальных возможностей искусственного интеллекта.
+* [mcp-jc](https://github.com/fortunatex-init/tabby-mcp-jc) - Подключайте ИИ-ассистентов к открытым сеансам SSH через MCP. Проверяйте команды в Tabby перед нажатием Enter. Поддерживается передача файлов по SFTP.
 <a name="themes"></a>
 # Темы
 

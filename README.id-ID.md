@@ -123,6 +123,7 @@ Tema dan Plugin bisa langsung di install dari Pengaturan di dalam Tabby.
 * [sftp-tab](https://github.com/wljince007/tabby-sftp-tab) - membuka tab sftp untuk koneksi ssh seperti SecureCRT
 * [web-auth-handler](https://github.com/Jazzmoon/tabby-web-auth-handler) - Pop-up otentikasi web di dalam aplikasi (Dibangun terutama untuk otentikasi in-browser warpgate)
 * [mcp-server](https://github.com/thuanpham582002/tabby-mcp-server) - Integrasi server Model Context Protocol yang kuat untuk Tabby yang terhubung secara mulus dengan asisten AI melalui klien MCP seperti Cursor dan Windsurf, meningkatkan alur kerja terminal Anda dengan kemampuan AI yang cerdas.
+* [mcp-jc](https://github.com/fortunatex-init/tabby-mcp-jc) - Hubungkan asisten AI ke sesi SSH yang sudah terbuka melalui MCP. Periksa perintah di Tabby sebelum menekan Enter. Mendukung transfer berkas melalui SFTP.
 <a name="themes"></a>
 
 # Tema
