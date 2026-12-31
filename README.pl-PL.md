@@ -133,6 +133,7 @@ Wtyczki (jak i motywy) mogą być instalowane bezpośrednio z widoku ustawień w
 * [highlight](https://github.com/moemoechu/tabby-highlight) - Tabby terminal keyword highlight plugin
 * [web-auth-handler](https://github.com/Jazzmoon/tabby-web-auth-handler) - okienka autoryzacji wewnątrz konsoli (Zbudowany głównie pod autoryzację projektu Warpgate w przeglądarce)
 * [mcp-server](https://github.com/thuanpham582002/tabby-mcp-server) - Potężna integracja serwera Model Context Protocol dla Tabby, która bezproblemowo łączy się z asystentami AI poprzez klientów MCP, takich jak Cursor i Windsurf, usprawniając przepływ pracy w terminalu dzięki inteligentnym możliwościom AI.
+* [mcp-jc](https://github.com/fortunatex-init/tabby-mcp-jc) - Połącz asystentów AI z otwartymi sesjami SSH przez MCP. Sprawdź polecenia w Tabby przed naciśnięciem klawisza Enter. Wtyczka obsługuje też przesyłanie plików przez SFTP.
 
 <a name="themes"></a>
 

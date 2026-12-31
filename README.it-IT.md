@@ -120,6 +120,7 @@ I plugin e i temi possono essere installati direttamente dalla vista Impostazion
 * [sftp-tab](https://github.com/wljince007/tabby-sftp-tab) - apre una scheda SFTP per la connessione SSH come SecureCRT
 * [web-auth-handler](https://github.com/Jazzmoon/tabby-web-auth-handler) - Popup di autenticazione web in-app (costruito principalmente per l'autenticazione in-browser di Warpgate)
 * [mcp-server](https://github.com/thuanpham582002/tabby-mcp-server) - Potente integrazione del server Model Context Protocol per Tabby che si connette perfettamente con assistenti AI attraverso client MCP come Cursor e Windsurf, migliorando il tuo flusso di lavoro del terminale con capacità AI intelligenti.
+* [mcp-jc](https://github.com/fortunatex-init/tabby-mcp-jc) - Collega gli assistenti IA alle sessioni SSH aperte tramite MCP. Controlla i comandi in Tabby prima di premere Invio. Supporta i trasferimenti via SFTP.
 <a name="themes"></a>
 # Temi
 
