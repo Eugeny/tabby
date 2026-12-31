@@ -161,6 +161,11 @@ export class Application {
             }
         } else {
             for (const window of this.windows) {
+                // Wayland compositors can refuse to raise a window that is open behind others,
+                // but they do focus one that has just been shown
+                if (process.platform === 'linux' && this.isWaylandSession() && window.isVisible()) {
+                    window.hide()
+                }
                 window.present()
             }
         }
