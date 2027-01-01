@@ -2,10 +2,10 @@
 
 See also:
 
-* [Settings plugin API](./settings/)
-* [Terminal plugin API](./terminal/)
-* [Local terminal API](./local/)
-* [Linkifier plugin API](./linkifier/)
+* [Settings plugin API](../tabby-settings/)
+* [Terminal plugin API](../tabby-terminal/)
+* [Local terminal API](../tabby-local/)
+* [Linkifier plugin API](../tabby-linkifier/)
 
 This module provides:
 
