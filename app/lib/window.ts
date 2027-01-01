@@ -11,6 +11,7 @@ import { compare as compareVersions } from 'compare-versions'
 import type { Application } from './app'
 import { parseArgs } from './cli'
 import { parseTabbyURL, isTabbyURL } from './urlHandler'
+import { applyWindowBlur } from './vibrancy'
 import { isWindowsBuild } from './windows'
 
 
@@ -20,7 +21,7 @@ export interface WindowOptions {
 
 type GlasstronWindow = BrowserWindow & {
     blurType?: string | null
-    setBlur?: (_: boolean) => void
+    setBlur?: (_: boolean) => void | Promise<void>
 }
 
 const isWindows11 = isWindowsBuild(22621)
@@ -204,7 +205,7 @@ export class Window {
             } else {
                 try {
                     this.window.blurType = enabled ? type === 'fluent' ? 'acrylic' : 'blurbehind' : null
-                    this.window.setBlur?.(enabled)
+                    applyWindowBlur(this.window, enabled)
                     this.isFluentVibrancy = enabled && type === 'fluent'
                 } catch (error) {
                     console.error('Failed to set window blur', error)
@@ -212,7 +213,7 @@ export class Window {
             }
         } else if (process.platform === 'linux') {
             this.window.setBackgroundColor(enabled ? '#00000000' : '#131d27')
-            this.window.setBlur?.(enabled)
+            applyWindowBlur(this.window, enabled)
         } else {
             this.window.setVibrancy(enabled ? macOSVibrancyType : null)
         }
