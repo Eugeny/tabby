@@ -25,6 +25,7 @@ export class TerminalStreamProcessor extends SessionMiddleware {
     private inputReadlineInStream: Readable & Writable
     private inputReadlineOutStream: Readable & Writable
     private started = false
+    private previousOutputEndedInCR = false
 
     constructor (private options: StreamProcessingOptions) {
         super()
@@ -55,6 +56,21 @@ export class TerminalStreamProcessor extends SessionMiddleware {
     }
 
     feedFromSession (data: Buffer): void {
+        if (!data.length) {
+            return
+        }
+        // Forced newlines already emitted a break for a CR at the end of the last chunk.
+        const mode = this.options.outputNewlines
+        const forceNewlines = mode === 'crlf' || mode === 'lf' || mode === 'cr'
+        const skipLF = forceNewlines && this.previousOutputEndedInCR && data[0] === 0x0a
+        this.previousOutputEndedInCR = forceNewlines && data[data.length - 1] === 0x0d
+        if (skipLF) {
+            data = data.subarray(1)
+            if (!data.length) {
+                return
+            }
+        }
+
         if (this.options.inputMode?.startsWith('readline')) {
             if (this.inputPromptVisible) {
                 clearLine(this.inputReadlineOutStream, 0)
@@ -63,7 +79,7 @@ export class TerminalStreamProcessor extends SessionMiddleware {
             }
         }
 
-        data = this.replaceNewlines(data, this.options.outputNewlines)
+        data = this.replaceNewlines(data, mode)
 
         if (this.options.outputMode === 'hex') {
             this.outputToTerminal.next(Buffer.concat([
