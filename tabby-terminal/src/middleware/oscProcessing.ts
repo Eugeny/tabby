@@ -245,7 +245,7 @@ export class OSCProcessor extends SessionMiddleware {
         if (oscCode === 1337) {
             const paramString = oscParams.join(';')
             if (paramString.startsWith('CurrentDir=')) {
-                let reportedCWD = paramString.split('=', 2)[1]
+                let reportedCWD = paramString.slice('CurrentDir='.length)
                 if (reportedCWD.startsWith('~')) {
                     reportedCWD = os.homedir() + reportedCWD.substring(1)
                 }

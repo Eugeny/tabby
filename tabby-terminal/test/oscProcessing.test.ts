@@ -47,6 +47,15 @@ describe('OSCProcessor stream parsing', () => {
         }
     })
 
+    it('preserves equals signs in OSC 1337 working directories', () => {
+        const cwd = '/data/year=2026/month=12'
+        const t = setup()
+        const directories: string[] = []
+        t.processor.cwdReported$.subscribe(path => directories.push(path))
+        t.feed(`\x1b]1337;CurrentDir=${cwd}\x07`)
+        assert.deepEqual(directories, [cwd])
+    })
+
     it('passes other escape sequences through unchanged wherever they are split', () => {
         const input = 'a\x1b[31mred\x1b[0m\x1b\x1b[1m\x1b]0;title\x07\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\\x1b\\z\x1b'
         forEverySplit(input, (t, at) => {
